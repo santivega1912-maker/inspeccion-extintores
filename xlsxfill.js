@@ -1,0 +1,163 @@
+// Escribe inspecciones en la hoja REGISTRO de la herramienta de Excel, editando el XML
+// directamente para no perder formatos, fórmulas ni hojas.
+(function (root) {
+  const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const COLS = { fecha: 'I', v: ['J', 'K', 'L', 'M', 'N'], vig: 'O', obs: 'Q', fotoId: 'R', fotos: ['S', 'T', 'U', 'V', 'W', 'X'] };
+  const colNum = c => c.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+  const refCol = ref => ref.replace(/\d+/g, '');
+  const serial = iso => { const [y, m, d] = iso.split('-').map(Number); return (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5; };
+  const q = s => String(s).replace(/"/g, '""');
+
+  async function fillWorkbook(data, records, lib, opts = {}) {
+    const { JSZip, DOMParser, XMLSerializer } = lib;
+    const zip = await JSZip.loadAsync(data);
+    const parse = async p => new DOMParser().parseFromString(await zip.file(p).async('string'), 'application/xml');
+    const ser = d => new XMLSerializer().serializeToString(d);
+
+    // localizar la hoja REGISTRO
+    const wbDoc = await parse('xl/workbook.xml');
+    const sheets = Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet'));
+    const reg = sheets.find(s => s.getAttribute('name').trim().toUpperCase() === 'REGISTRO');
+    if (!reg) throw new Error('El archivo no tiene la hoja REGISTRO. Use la herramienta de inspección de extintores.');
+    const rid = reg.getAttributeNS(NS_R, 'id') || reg.getAttribute('r:id');
+    const rels = await parse('xl/_rels/workbook.xml.rels');
+    const rel = Array.from(rels.getElementsByTagNameNS('*', 'Relationship')).find(r => r.getAttribute('Id') === rid);
+    let target = rel.getAttribute('Target');
+    const path = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '');
+    const doc = await parse(path);
+    const ns = doc.documentElement.namespaceURI;
+    const sheetData = doc.getElementsByTagNameNS(ns, 'sheetData')[0];
+    const rows = new Map();
+    for (const r of Array.from(sheetData.getElementsByTagNameNS(ns, 'row'))) rows.set(+r.getAttribute('r'), r);
+
+    // shared strings para leer la columna A si Excel la guardó como texto
+    let shared = null;
+    if (zip.file('xl/sharedStrings.xml')) {
+      const ss = await parse('xl/sharedStrings.xml');
+      shared = Array.from(ss.getElementsByTagNameNS('*', 'si')).map(si => Array.from(si.getElementsByTagNameNS('*', 't')).map(t => t.textContent).join(''));
+    }
+    const cellOf = (row, col, create) => {
+      const ref = col + row.getAttribute('r');
+      let after = null;
+      for (const c of Array.from(row.getElementsByTagNameNS(ns, 'c'))) {
+        const r = c.getAttribute('r');
+        if (r === ref) return c;
+        if (colNum(refCol(r)) > colNum(col) && !after) after = c;
+      }
+      if (!create) return null;
+      const c = doc.createElementNS(ns, 'c'); c.setAttribute('r', ref);
+      row.insertBefore(c, after);
+      return c;
+    };
+    const readVal = c => {
+      if (!c) return null;
+      const v = c.getElementsByTagNameNS(ns, 'v')[0];
+      if (c.getAttribute('t') === 's' && shared && v) return shared[+v.textContent];
+      if (c.getAttribute('t') === 'inlineStr') return c.textContent;
+      return v ? v.textContent : null;
+    };
+    // mapa ID -> fila
+    const idRow = new Map();
+    for (const [n, row] of rows) {
+      if (n < 8) continue;
+      const v = readVal(cellOf(row, 'A', false));
+      if (v != null && /^\d+$/.test(String(v).trim())) idRow.set(+v, row);
+    }
+    const clear = c => { while (c.firstChild) c.removeChild(c.firstChild); c.removeAttribute('t'); };
+    const put = (row, col, val) => {
+      const c = cellOf(row, col, true); clear(c);
+      if (val == null || val === '') return;
+      if (typeof val === 'number') { const v = doc.createElementNS(ns, 'v'); v.textContent = String(val); c.appendChild(v); return; }
+      if (typeof val === 'object' && val.f) {
+        c.setAttribute('t', 'str');
+        const f = doc.createElementNS(ns, 'f'); f.textContent = val.f; c.appendChild(f);
+        const v = doc.createElementNS(ns, 'v'); v.textContent = val.text; c.appendChild(v); return;
+      }
+      c.setAttribute('t', 'inlineStr');
+      const is = doc.createElementNS(ns, 'is'), t = doc.createElementNS(ns, 't');
+      t.setAttribute('xml:space', 'preserve'); t.textContent = String(val);
+      is.appendChild(t); c.appendChild(is);
+    };
+    const linked = (text, foto) => foto ? { f: `HYPERLINK("${q(foto)}","${q(text)}")`, text } : text;
+
+    if (opts.clearAll) for (const row of idRow.values())
+      for (const col of [COLS.fecha, ...COLS.v, COLS.vig, COLS.obs, COLS.fotoId, ...COLS.fotos]) { const c = cellOf(row, col, false); if (c) clear(c); }
+    let written = 0; const missing = [], skipped = [];
+    for (const r of records) {
+      const row = idRow.get(r.id);
+      if (!row) { missing.push(r.id); continue; }
+      const prev = Number(readVal(cellOf(row, COLS.fecha, false)));
+      if (r.fecha && prev && serial(r.fecha) < prev) { skipped.push(r.id); continue; }
+      put(row, COLS.fecha, r.fecha ? serial(r.fecha) : null);
+      r.v.forEach((x, i) => put(row, COLS.v[i], x.ok ? 'OK' : linked(x.txt || '', x.foto)));
+      if (r.vig.txt) put(row, COLS.vig, linked(r.vig.txt, r.vig.foto));
+      else put(row, COLS.vig, r.vig.date ? serial(r.vig.date) : null);
+      put(row, COLS.obs, r.obs || null);
+      put(row, COLS.fotoId, r.fotoId || null);
+      r.v.forEach((x, i) => put(row, COLS.fotos[i], !x.ok && x.foto ? x.foto : null));
+      put(row, COLS.fotos[5], r.vig.foto || null);
+      written++;
+    }
+    zip.file(path, ser(doc));
+
+    // que Excel recalcule todo al abrir
+    let calc = wbDoc.getElementsByTagNameNS('*', 'calcPr')[0];
+    if (!calc) {
+      calc = wbDoc.createElementNS(wbDoc.documentElement.namespaceURI, 'calcPr');
+      const anchor = ['oleSize', 'customWorkbookViews', 'pivotCaches', 'smartTagPr', 'smartTagTypes', 'webPublishing', 'fileRecoveryPr', 'webPublishObjects', 'extLst']
+        .map(n => wbDoc.getElementsByTagNameNS('*', n)[0]).find(Boolean) || null;
+      wbDoc.documentElement.insertBefore(calc, anchor);
+    }
+    calc.setAttribute('fullCalcOnLoad', '1');
+    zip.file('xl/workbook.xml', ser(wbDoc));
+    if (zip.file('xl/calcChain.xml')) {
+      zip.remove('xl/calcChain.xml');
+      const ct = await parse('[Content_Types].xml');
+      for (const o of Array.from(ct.getElementsByTagNameNS('*', 'Override'))) if (o.getAttribute('PartName') === '/xl/calcChain.xml') o.parentNode.removeChild(o);
+      zip.file('[Content_Types].xml', ser(ct));
+      for (const r of Array.from(rels.getElementsByTagNameNS('*', 'Relationship'))) if (/calcChain/.test(r.getAttribute('Type'))) r.parentNode.removeChild(r);
+      zip.file('xl/_rels/workbook.xml.rels', ser(rels));
+    }
+    return { written, missing, skipped, zip };
+  }
+
+  // Lee la lista de extintores de la hoja REGISTRO (columnas A a G desde la fila 8)
+  async function readList(data, lib) {
+    const { JSZip, DOMParser } = lib;
+    const zip = await JSZip.loadAsync(data);
+    const parse = async p => new DOMParser().parseFromString(await zip.file(p).async('string'), 'application/xml');
+    const wbDoc = await parse('xl/workbook.xml');
+    const reg = Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet')).find(s => s.getAttribute('name').trim().toUpperCase() === 'REGISTRO');
+    if (!reg) throw new Error('El archivo no tiene la hoja REGISTRO. Elige la herramienta de inspección de extintores.');
+    const rid = reg.getAttributeNS(NS_R, 'id') || reg.getAttribute('r:id');
+    const rels = await parse('xl/_rels/workbook.xml.rels');
+    const target = Array.from(rels.getElementsByTagNameNS('*', 'Relationship')).find(r => r.getAttribute('Id') === rid).getAttribute('Target');
+    const doc = await parse(target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, ''));
+    let shared = [];
+    if (zip.file('xl/sharedStrings.xml')) {
+      const ss = await parse('xl/sharedStrings.xml');
+      shared = Array.from(ss.getElementsByTagNameNS('*', 'si')).map(si => Array.from(si.getElementsByTagNameNS('*', 't')).map(t => t.textContent).join(''));
+    }
+    const val = c => {
+      const t = c.getAttribute('t'), v = c.getElementsByTagNameNS('*', 'v')[0];
+      if (t === 's') return v ? shared[+v.textContent] : '';
+      if (t === 'inlineStr') return c.textContent;
+      if (t === 'str') return v ? v.textContent : '';
+      return v ? +v.textContent : null;
+    };
+    const ext = [], zones = {};
+    for (const row of Array.from(doc.getElementsByTagNameNS('*', 'row'))) {
+      if (+row.getAttribute('r') < 8) continue;
+      const o = {};
+      for (const c of Array.from(row.getElementsByTagNameNS('*', 'c'))) { const col = refCol(c.getAttribute('r')); if ('ABCDEFG'.includes(col) && col.length === 1) o[col] = val(c); }
+      if (typeof o.A !== 'number' || !o.G) continue;
+      const bn = typeof o.D === 'number' ? o.D : String(o.D ?? 'X').trim();
+      ext.push({ id: o.A, zone: +o.B, bn, area: String(o.E ?? '').trim(), num: o.F, code: String(o.G).trim() });
+      zones[+o.B] = String(o.C ?? '').trim();
+    }
+    if (!ext.length) throw new Error('No se encontraron extintores en la hoja REGISTRO.');
+    return { ext, zones };
+  }
+  const api = { fillWorkbook, readList };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.XlsxFill = api;
+})(this);

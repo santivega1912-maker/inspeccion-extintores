@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Inspección de extintores</title>
+<meta name="description" content="Formulario de campo para inspeccionar extintores por zona, edificación y extintor. Se toma una foto de identificación, se califican seis variables con OK o con la descripción y foto del hallazgo, y se descarga un ZIP con el Excel de seguimiento y las fotos ordenadas por zona. Lista de chequeo móvil con avance por zona.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#c8102e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Extintores">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f4f2,#121214);--card:light-dark(#fff,#1d1d21);--ink:light-dark(#141414,#eeeeee);--mute:light-dark(#5c5c5c,#a3a3a8);--line:light-dark(#dedede,#2f2f35);--red:#c8102e;--redk:light-dark(#9e0c24,#ff6b7f);--ok:light-dark(#1d7a3a,#5fd283);--okbg:light-dark(#dff3e5,#173322);--warn:light-dark(#8a6100,#f2c14e);--warnbg:light-dark(#fff1c7,#3a3015);--bad:light-dark(#b3141f,#ff7b84);--badbg:light-dark(#fde0e2,#3d1a1d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--red);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 16px 12px}
+header .in{max-width:760px;margin:0 auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+h1{font:700 22px/1.1 'Space Grotesk',sans-serif;margin:0;flex:1}
+h2{font:700 24px/1.15 'Space Grotesk',sans-serif;margin:4px 0 2px}
+#sync{font-size:13px;background:rgba(0,0,0,.22);padding:4px 10px;border-radius:99px}
+main{max-width:760px;margin:0 auto;padding:12px 16px 120px}
+.crumb{display:flex;flex-wrap:wrap;gap:4px 8px;font-size:14px;color:var(--mute);margin:6px 0 10px}
+.crumb button{background:none;border:0;color:var(--redk);font:inherit;padding:6px 0;cursor:pointer;text-decoration:underline}
+.sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0 16px}
+.sum div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.sum b{display:block;font:700 24px/1.1 'Space Grotesk',sans-serif}
+.sum span{font-size:13px;color:var(--mute)}
+.list{display:grid;gap:8px}
+.item{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:inherit;color:inherit;cursor:pointer;min-height:56px}
+.item:disabled{opacity:.5;cursor:default}
+.item .n{font:700 18px 'Space Grotesk',sans-serif;min-width:2.6em;color:var(--redk)}
+.item .t{flex:1}.item .t small{display:block;color:var(--mute);font-size:13px}
+.item .c{font-size:14px;color:var(--mute);white-space:nowrap}
+.bar{height:6px;background:var(--line);border-radius:9px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--ok)}
+.item.done{border-color:var(--ok);background:var(--okbg)}
+.pill{font-size:12px;font-weight:600;padding:3px 8px;border-radius:99px;white-space:nowrap}
+.p-BUEN{background:var(--okbg);color:var(--ok)}.p-CORR{background:var(--warnbg);color:var(--warn)}.p-CAMB{background:var(--badbg);color:var(--bad)}.p-PEND{background:var(--line);color:var(--mute)}
+.chk{width:28px;height:28px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;flex:none;font-weight:700}
+.done .chk{background:var(--ok);border-color:var(--ok);color:#fff}
+section.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
+section.box h3{margin:0 0 4px;font:600 17px/1.3 Inter,sans-serif}
+.hint{font-size:13px;color:var(--mute);margin:0 0 8px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.seg button{min-height:44px;border-radius:10px;border:2px solid var(--line);background:transparent;color:var(--ink);font:600 16px Inter,sans-serif;cursor:pointer}
+.seg button.on.okb{border-color:var(--ok);background:var(--okbg);color:var(--ok)}
+.seg button.on.hb{border-color:var(--bad);background:var(--badbg);color:var(--bad)}
+textarea,input[type=date],input[type=text]{width:100%;font:16px Inter,sans-serif;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);margin-top:8px}
+textarea{min-height:70px;resize:vertical}
+.btn{min-height:48px;padding:0 18px;border-radius:12px;border:0;background:var(--red);color:#fff;font:600 16px Inter,sans-serif;cursor:pointer}
+.btn.sec{background:transparent;color:var(--ink);border:2px solid var(--line)}
+.btn:disabled{opacity:.45;cursor:default}
+.ph{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.ph img{width:96px;height:96px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.ph label{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:10px;border:2px dashed var(--redk);color:var(--redk);font-weight:600;cursor:pointer}
+.ph input{position:absolute;opacity:0;width:1px;height:1px}
+.foot{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+.foot .in{max-width:760px;margin:0 auto;display:flex;gap:10px;align-items:center}
+.foot .msg{flex:1;font-size:13px;color:var(--mute)}
+.top{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.err{color:var(--bad);font-size:14px}
+:focus-visible{outline:3px solid #1240e0;outline-offset:2px}
+@media(max-width:480px){.sum{grid-template-columns:repeat(2,minmax(0,1fr))}h2{font-size:21px}}
+</style>
+</head>
+<body>
+<header><div class="in"><h1>Inspección de extintores</h1><span id="sync">Cargando…</span></div></header>
+<main id="app"><p>Cargando la lista de extintores…</p></main>
+<div class="foot" id="foot" hidden><div class="in"><span class="msg" id="fmsg"></span><button class="btn" id="fbtn"></button></div></div>
+<script src="jszip.min.js"></script>
+<script src="xlsxfill.js"></script>
+<script>
+{
+const VARS = ['Ubicación y acceso', 'Altura de instalación', 'Distancias y selección', 'Marcación y señalización', 'Estado físico y presión'];
+const HINTS = ['Rutas y salidas de evacuación, sin obstrucciones, en gancho, soporte o gabinete (nunca en el piso).',
+  'Hasta 18,14 kg: parte superior a máx. 1,53 m. Más de 18,14 kg: máx. 1,07 m. Base a mín. 10,2 cm del suelo.',
+  'Clase A máx. 22,7 m · Clase B 9,15 a 15,25 m · Clase C según riesgo · Clase K máx. 9,15 m en cocinas.',
+  'Señalización visible a distancia; etiqueta de operación legible y al frente, sin etiquetas tapándola.',
+  'Manómetro en verde (CO2: integridad y peso), pasador y marchamo, manguera y boquilla, cilindro sin daños.'];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const addDays = (iso, n) => { const [y,m,d] = iso.split('-').map(Number); const x = new Date(y, m-1, d+n); return `${x.getFullYear()}-${pad(x.getMonth()+1)}-${pad(x.getDate())}`; };
+const fmt = iso => iso ? iso.split('-').reverse().join('/') : '';
+const app = $('app');
+
+let ZONES = {}, EXT = [], BYID = new Map();
+const recs = new Map();           // id -> registro de inspección
+const urlCache = new Map();
+let view = { v: 'zonas' }, draft = null;
+let CAMP = null, CUR = null; const RO = () => !!CAMP && CAMP.nombre !== CUR;
+
+/* ---------- almacenamiento local (IndexedDB) ---------- */
+let idb = null;
+const idbOpen = () => new Promise(res => {
+  try {
+    const r = indexedDB.open('inspeccion-extintores-app', 2);
+    r.onupgradeneeded = () => { for (const n of ['insp', 'fotos', 'cfg']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
+    r.onsuccess = () => res(r.result); r.onerror = () => res(null);
+  } catch { res(null); }
+});
+const tx = (store, mode, fn) => new Promise((res, rej) => {
+  if (!idb) return res(null);
+  try { const t = idb.transaction(store, mode); const r = fn(t.objectStore(store)); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); }
+  catch (e) { rej(e); }
+});
+const memFotos = new Map();
+const putFoto = async (k, blob) => { memFotos.set(k, blob); try { await tx('fotos', 'readwrite', s => s.put(blob, k)); } catch {} };
+const getFoto = async k => memFotos.get(k) || (await tx('fotos', 'readonly', s => s.get(k)).catch(() => null));
+const saveRec = async r => { recs.set(r.id, r); try { await tx('insp', 'readwrite', s => s.put(r, r.camp + '|' + r.id)); } catch {} };
+
+/* ---------- estado ---------- */
+function estado(r) {
+  if (!r) return 'PENDIENTE';
+  const vs = r.v || [];
+  if (vs.length < 5 || vs.some(x => x.ok == null) || !(r.vig && (r.vig.txt || r.vig.date))) return 'INCOMPLETO';
+  if (r.vig.txt || r.vig.date < r.fecha) return 'REQUIERE CAMBIO';
+  if (vs.some(x => !x.ok) || r.vig.date <= addDays(r.fecha, 30)) return 'REQUIERE CORRECCIÓN';
+  return 'BUEN ESTADO';
+}
+const pillCls = e => e.startsWith('BUEN') ? 'p-BUEN' : e.includes('CORR') ? 'p-CORR' : e.includes('CAMB') ? 'p-CAMB' : 'p-PEND';
+const pill = e => `<span class="pill ${pillCls(e)}">${esc(e.charAt(0) + e.slice(1).toLowerCase())}</span>`;
+const isDone = id => { const r = recs.get(id); return !!r && estado(r) !== 'INCOMPLETO'; };
+
+/* ---------- agrupación ---------- */
+function groups(zone) {
+  const m = new Map();
+  for (const e of EXT.filter(e => e.zone === zone)) {
+    const key = e.bn === 'X' ? 'X|' + e.area : String(e.bn);
+    if (!m.has(key)) m.set(key, { key, bn: e.bn, items: [] });
+    m.get(key).items.push(e);
+  }
+  for (const g of m.values()) {
+    const areas = [...new Set(g.items.map(e => e.area))];
+    const first = [...new Set(areas.map(a => a.split(' - ')[0]))];
+    g.name = areas.length > 1 && first.length === 1 ? first[0] : areas.sort((a, b) => a.length - b.length)[0];
+  }
+  return [...m.values()];
+}
+const counts = list => { const c = { t: list.length, d: 0, b: 0, co: 0, ca: 0 };
+  for (const e of list) { const s = estado(recs.get(e.id)); if (s === 'PENDIENTE' || s === 'INCOMPLETO') continue; c.d++; if (s[0] === 'B') c.b++; else if (s.includes('CORR')) c.co++; else c.ca++; } return c; };
+
+/* ---------- vistas ---------- */
+function go(v) { view = v; if (v.v !== 'form') draft = null; render(); scrollTo(0, 0); snap(); }
+function crumb(parts) {
+  return `<nav class="crumb">${parts.map((p, i) => i < parts.length - 1 ? `<button data-go='${esc(JSON.stringify(p.to))}'>${esc(p.t)}</button><span>›</span>` : `<span>${esc(p.t)}</span>`).join('')}</nav>`;
+}
+function render() {
+  $('foot').hidden = true;
+  if (view.v === 'zonas') return vZonas();
+  if (view.v === 'edif') return vEdif();
+  if (view.v === 'ext') return vExt();
+  if (view.v === 'form') return vForm();
+  if (view.v === 'export') return vExport();
+  if (view.v === 'merge') return vMerge();
+  if (view.v === 'setup') return vSetup();
+  if (view.v === 'insps') return vInsps();
+}
+function vZonas() {
+  const c = counts(EXT);
+  app.innerHTML = `<h2>Inspección ${esc(CAMP.nombre)}${RO() ? ' · cerrada, solo consulta' : ''}</h2>
+    <div class="sum"><div><b>${c.d}/${c.t}</b><span>Inspeccionados</span></div><div><b>${c.b}</b><span>Buen estado</span></div>
+    <div><b>${c.co}</b><span>Requieren corrección</span></div><div><b>${c.ca}</b><span>Requieren cambio</span></div></div>
+    <div class="top"><button class="btn sec" data-go='{"v":"export"}'>Descargar Excel y fotos</button><button class="btn sec" data-go='{"v":"merge"}'>Juntar descargas</button><button class="btn sec" data-go='{"v":"insps"}'>Inspecciones</button></div>
+    <h3>Elige la zona</h3>
+    <div class="list">${Object.keys(ZONES).map(Number).map(z => { const l = EXT.filter(e => e.zone === z), k = counts(l);
+      return `<button class="item${k.t && k.d === k.t ? ' done' : ''}" ${l.length ? '' : 'disabled'} data-go='{"v":"edif","z":${z}}'>
+        <span class="n">${pad(z)}</span><span class="t">${esc(ZONES[z])}<small>${l.length ? `${k.d} de ${k.t} inspeccionados` : 'Sin extintores'}</small>
+        ${l.length ? `<span class="bar"><i style="width:${(k.d / k.t * 100).toFixed(0)}%"></i></span>` : ''}</span></button>`; }).join('')}</div>`;
+}
+function vEdif() {
+  const z = view.z, gs = groups(z);
+  app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(z)} · ${ZONES[z]}` }]) +
+    `<h2>Elige la ${z === 13 ? 'atracción' : 'edificación'}</h2><p class="hint">Solo aparecen las que tienen extintores.</p>
+    <div class="list">${gs.map(g => { const k = counts(g.items);
+      return `<button class="item${k.d === k.t ? ' done' : ''}" data-go='${esc(JSON.stringify({ v: 'ext', z, g: g.key }))}'>
+        <span class="n">${g.bn === 'X' ? 'S/N' : pad(g.bn)}</span><span class="t">${esc(g.name)}<small>${k.d} de ${k.t} inspeccionados</small></span>
+        <span class="chk">${k.d === k.t ? '✓' : ''}</span></button>`; }).join('')}</div>`;
+}
+function vExt() {
+  const z = view.z, g = groups(z).find(g => g.key === view.g);
+  if (!g) return go({ v: 'edif', z });
+  app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(z)}`, to: { v: 'edif', z } }, { t: g.name }]) +
+    `<h2>${esc(g.name)}</h2><p class="hint">Elige el extintor a inspeccionar.</p>
+    <div class="list">${g.items.map(e => { const r = recs.get(e.id), s = estado(r), d = isDone(e.id);
+      return `<button class="item${d ? ' done' : ''}" data-go='{"v":"form","id":${e.id}}'>
+        <span class="chk">${d ? '✓' : ''}</span><span class="t"><b>${esc(e.code)}</b> · Extintor ${e.num}<small>${esc(e.area)}${d ? ` · inspeccionado ${fmt(r.fecha)}` : ''}</small></span>
+        ${d ? pill(s) : '<span class="c">Pendiente</span>'}</button>`; }).join('')}</div>`;
+}
+
+/* ---------- formulario ---------- */
+const SLOTS = ['ID', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'];
+function newDraft(id) {
+  const r = recs.get(id);
+  return r ? { id, fecha: today(), v: r.v.map(x => ({ ...x })), vig: { ...r.vig }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha }
+           : { id, fecha: today(), v: VARS.map(() => ({ ok: null, txt: '' })), vig: { date: '', txt: '' }, obs: '', fotos: {}, blobs: {} };
+}
+async function srcOf(slot) {
+  if (draft.blobs[slot]) return URL.createObjectURL(draft.blobs[slot]);
+  const f = draft.fotos[slot]; if (!f) return null;
+  if (f.k) { if (urlCache.has(f.k)) return urlCache.get(f.k); const b = await getFoto(f.k); if (b) { const u = URL.createObjectURL(b); urlCache.set(f.k, u); return u; } }
+  return null;
+}
+const hasFoto = slot => !!(draft.blobs[slot] || draft.fotos[slot]);
+const photoUI = (slot, label) => `<div class="ph" id="ph-${slot}"><img hidden alt="Foto ${esc(label)}"><label>${hasFoto(slot) ? 'Cambiar foto' : 'Tomar foto'}<input type="file" accept="image/*" data-slot="${slot}"></label><span class="hint" data-st></span></div>`;
+function vForm() {
+  const e = BYID.get(view.id); if (!e) return go({ v: 'zonas' });
+  if (!draft || draft.id !== e.id) draft = newDraft(e.id);
+  const g = groups(e.zone).find(g => g.items.some(x => x.id === e.id));
+  app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(e.zone)}`, to: { v: 'edif', z: e.zone } }, { t: g.name, to: { v: 'ext', z: e.zone, g: g.key } }, { t: e.code }]) +
+    `<h2>Extintor ${esc(e.code)}</h2><p class="hint">${esc(e.area)}${draft.prev ? ` · ya inspeccionado el ${fmt(draft.prev)}; al terminar se reemplaza.` : ''}</p>
+    <section class="box"><h3>Foto de identificación</h3><p class="hint">Una foto del extintor completo con su etiqueta.</p>${photoUI('ID', 'de identificación')}</section>
+    ${VARS.map((n, i) => `<section class="box" id="var${i}"><h3>${i + 1}. ${n}</h3><p class="hint">${HINTS[i]}</p>
+      <div class="seg"><button type="button" class="okb" data-ok="${i}">OK</button><button type="button" class="hb" data-hall="${i}">Hallazgo</button></div>
+      <div data-hz="${i}" hidden><textarea id="t${i}" maxlength="250" placeholder="Describe el hallazgo">${esc(draft.v[i].txt)}</textarea>${photoUI('V' + (i + 1), 'del hallazgo')}</div></section>`).join('')}
+    <section class="box"><h3>6. Vigencia</h3><p class="hint">Fecha de mantenimiento que indica la etiqueta. Si no hay etiqueta o no se puede leer, marca Hallazgo.</p>
+      <div class="seg"><button type="button" class="okb" data-vm="fecha">Fecha</button><button type="button" class="hb" data-vm="hall">Hallazgo</button></div>
+      <div data-vz="fecha"><input type="date" id="vdate" value="${esc(draft.vig.date || '')}"></div>
+      <div data-vz="hall" hidden><textarea id="vtxt" maxlength="250" placeholder="Ej.: sin etiqueta de mantenimiento">${esc(draft.vig.txt || '')}</textarea></div>
+      <p class="hint" id="vnote"></p><div id="v6ph">${photoUI('V6', 'de la vigencia')}</div></section>
+    <section class="box"><h3>Fecha de inspección y observaciones</h3><input type="date" id="fecha" value="${esc(draft.fecha)}"><textarea id="obs" placeholder="Observaciones (opcional)">${esc(draft.obs)}</textarea></section>`;
+  draft.vmode = draft.vmode || (draft.vig.txt ? 'hall' : 'fecha');
+  SLOTS.forEach(paintPhoto);
+  syncForm();
+  if (RO()) { app.querySelectorAll('section input, section textarea, section button').forEach(x => x.disabled = true); app.querySelectorAll('.ph label').forEach(x => x.hidden = true); return; }
+  $('foot').hidden = false; $('fbtn').textContent = 'Terminar';
+}
+async function paintPhoto(slot) {
+  const box = $('ph-' + slot); if (!box) return;
+  const img = box.querySelector('img'), st = box.querySelector('[data-st]'), u = await srcOf(slot);
+  if (u) { img.src = u; img.hidden = false; img.onerror = () => { img.hidden = true; st.textContent = 'Foto guardada en la nube (sin vista previa sin señal).'; }; }
+  box.querySelector('label').firstChild.textContent = u ? 'Cambiar foto' : 'Tomar foto';
+}
+function syncForm() {
+  if (view.v !== 'form' || !draft) return;
+  draft.v.forEach((x, i) => {
+    document.querySelector(`[data-ok="${i}"]`).classList.toggle('on', x.ok === true);
+    document.querySelector(`[data-hall="${i}"]`).classList.toggle('on', x.ok === false);
+    document.querySelector(`[data-hz="${i}"]`).hidden = x.ok !== false;
+  });
+  const hall = draft.vmode === 'hall';
+  document.querySelector('[data-vm="fecha"]').classList.toggle('on', !hall);
+  document.querySelector('[data-vm="hall"]').classList.toggle('on', hall);
+  document.querySelector('[data-vz="fecha"]').hidden = hall;
+  document.querySelector('[data-vz="hall"]').hidden = !hall;
+  const d = draft.vig.date, f = draft.fecha || today();
+  let note = '';
+  if (!hall && d) note = d < f ? 'Vencido: quedará como Requiere cambio.' : d <= addDays(f, 30) ? 'Vence en 30 días o menos: quedará como Requiere corrección.' : 'Vigente.';
+  $('vnote').textContent = note;
+  $('v6ph').hidden = !(hall || (d && d <= addDays(f, 30)));
+  const miss = [];
+  if (!hasFoto('ID')) miss.push('foto de identificación');
+  draft.v.forEach((x, i) => { if (x.ok == null) miss.push(`variable ${i + 1}`); else if (x.ok === false && !x.txt.trim()) miss.push(`descripción ${i + 1}`); });
+  if (hall ? !draft.vig.txt.trim() : !d) miss.push('vigencia');
+  const r = preview();
+  $('fmsg').innerHTML = miss.length ? 'Falta: ' + esc(miss.join(', ')) : 'Resultado: ' + pill(estado(r));
+  $('fbtn').disabled = miss.length > 0;
+}
+function preview() {
+  const hall = draft.vmode === 'hall';
+  return { fecha: draft.fecha || today(), v: draft.v.map(x => ({ ok: x.ok, txt: x.ok === false ? x.txt.trim() : '' })),
+    vig: hall ? { txt: draft.vig.txt.trim(), date: '' } : { date: draft.vig.date, txt: '' } };
+}
+async function compress(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(res => c.toBlob(res, 'image/jpeg', 0.8));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function finish() {
+  const e = BYID.get(draft.id), p = preview(), ts = Date.now();
+  const old = recs.get(e.id);
+  const fotos = { ...draft.fotos };
+  for (const [slot, blob] of Object.entries(draft.blobs)) { const k = `${CAMP.nombre}_${e.id}_${slot}_${ts}`; await putFoto(k, blob); fotos[slot] = { k, a: null }; }
+  p.v.forEach((x, i) => { if (x.ok) delete fotos['V' + (i + 1)]; });
+  if (!p.vig.txt && !(p.vig.date && p.vig.date <= addDays(p.fecha, 30))) delete fotos.V6;
+  await saveRec({ camp: CAMP.nombre, id: e.id, ...p, obs: draft.obs.trim(), fotos, ts });
+  draft = null;
+  const g = groups(e.zone).find(g => g.items.some(x => x.id === e.id));
+  go(g.items.every(x => isDone(x.id)) ? { v: 'edif', z: e.zone } : { v: 'ext', z: e.zone, g: g.key });
+}
+
+/* ---------- eventos ---------- */
+app.addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.go) return go(JSON.parse(b.dataset.go));
+  if (!draft) return;
+  if (b.dataset.ok != null) { draft.v[+b.dataset.ok].ok = true; }
+  else if (b.dataset.hall != null) { draft.v[+b.dataset.hall].ok = false; setTimeout(() => $('t' + b.dataset.hall).focus(), 0); }
+  else if (b.dataset.vm) draft.vmode = b.dataset.vm;
+  else return;
+  syncForm(); snap();
+});
+app.addEventListener('input', ev => {
+  const t = ev.target; if (!draft) return;
+  if (/^t\d$/.test(t.id)) draft.v[+t.id[1]].txt = t.value;
+  else if (t.id === 'vdate') draft.vig.date = t.value;
+  else if (t.id === 'vtxt') draft.vig.txt = t.value;
+  else if (t.id === 'fecha') draft.fecha = t.value;
+  else if (t.id === 'obs') draft.obs = t.value;
+  else return;
+  syncForm(); snap();
+});
+app.addEventListener('change', async ev => {
+  const t = ev.target; if (!t.dataset.slot || !t.files[0] || !draft) return;
+  const slot = t.dataset.slot, st = $('ph-' + slot).querySelector('[data-st]');
+  st.textContent = 'Procesando foto…';
+  try { draft.blobs[slot] = await compress(t.files[0]); st.textContent = ''; } catch { st.textContent = 'No se pudo leer la foto. Intenta de nuevo.'; }
+  t.value = ''; paintPhoto(slot); syncForm();
+});
+$('fbtn').addEventListener('click', () => { if (view.v === 'form' && !$('fbtn').disabled) finish(); });
+
+/* ---------- configuración y archivos ---------- */
+const cfgGet = k => tx('cfg', 'readonly', s => s.get(k)).catch(() => null);
+const cfgSet = (k, v) => tx('cfg', 'readwrite', s => s.put(v, k)).catch(() => null);
+const LIB = { JSZip, DOMParser, XMLSerializer };
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+async function saveFile(blob, name) {
+  const type = name.endsWith('.zip') ? 'application/zip' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const file = new File([blob], name, { type });
+  if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return 'Listo. Elige "Guardar en Archivos" o OneDrive para guardarlo.'; }
+    catch (e) { if (e.name === 'AbortError') return 'Cancelado.'; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return 'Descargado en la carpeta de descargas.';
+}
+function setList(d) { ZONES = d.zones; EXT = d.ext; BYID.clear(); EXT.forEach(e => BYID.set(e.id, e)); }
+function setSync() { $('sync').textContent = 'Solo en este equipo'; }
+
+const pendingExport = () => [...recs.values()].some(r => r.ts > (CAMP?.exportTs || 0));
+async function loadCamp(nombre) {
+  CAMP = await cfgGet('camp:' + nombre); recs.clear();
+  if (!CAMP) return;
+  setList(CAMP.list);
+  const all = await new Promise(res => { const r = idb.transaction('insp').objectStore('insp').getAll(); r.onsuccess = () => res(r.result); r.onerror = () => res([]); }).catch(() => []);
+  all.filter(r => r.camp === nombre).forEach(r => recs.set(r.id, r));
+}
+function vInsps() { vSetup(true); }
+async function vSetup(list) {
+  const names = (await cfgGet('camps')) || [];
+  const warn = CUR && CAMP && CAMP.nombre === CUR && pendingExport();
+  const d = new Date(), def = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+  app.innerHTML = (CAMP ? crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: 'Inspecciones' }]) : '') +
+    (names.length ? `<h2>Inspecciones</h2><div class="list">${names.slice().reverse().map(n => `<button class="item" data-camp="${esc(n)}">
+      <span class="t">Inspección ${esc(n)}<small>${n === CUR ? 'En curso' : 'Cerrada, solo consulta'}${CAMP && CAMP.nombre === n ? ' · abierta ahora' : ''}</small></span></button>`).join('')}</div>` : '') +
+    `<h2 style="margin-top:20px">${names.length ? 'Nueva inspección' : 'Primer uso: nueva inspección'}</h2>
+    <section class="box"><p class="hint">Todas las personas que participan deben usar el mismo nombre; solo se juntan descargas con el mismo nombre. Al empezar una nueva, la anterior queda cerrada para consulta y todos los extintores arrancan como pendientes.</p>
+      <input type="text" id="cname" value="${def}" maxlength="40" placeholder="Ej.: 2026-12">
+      <p class="hint" style="margin-top:12px">Elige la herramienta de Excel. De la hoja REGISTRO se toma la lista de zonas, edificaciones y extintores. Si trae datos de otra inspección, se borran en la copia de esta inspección (tu archivo no cambia). Todo queda solo en este equipo.</p>
+      ${warn ? `<p class="err">La inspección ${esc(CUR)} tiene cambios que no has descargado. Descárgala antes de empezar otra; sus datos quedan guardados para consulta.</p>` : ''}
+      <input type="file" id="xl" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p id="smsg" class="hint"></p></section>`;
+  app.querySelectorAll('[data-camp]').forEach(b => b.onclick = async () => { await loadCamp(b.dataset.camp); go({ v: 'zonas' }); });
+  $('xl').onchange = async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    const m = $('smsg'), nombre = $('cname').value.trim().replace(/[\\/:*?"<>|]/g, '-');
+    if (!nombre) { m.textContent = 'Escribe el nombre de la inspección.'; ev.target.value = ''; return; }
+    if (names.includes(nombre)) { m.textContent = `Ya existe la inspección ${nombre} en este equipo. Ábrela de la lista o usa otro nombre.`; ev.target.value = ''; return; }
+    m.textContent = 'Leyendo el Excel…';
+    try {
+      const raw = await f.arrayBuffer();
+      const list = await XlsxFill.readList(raw.slice(0), LIB);
+      const { zip } = await XlsxFill.fillWorkbook(raw, [], LIB, { clearAll: true });
+      const data = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
+      const camp = { nombre, inicio: today(), base: { name: f.name, date: today(), data }, list, exportTs: 0 };
+      await cfgSet('camp:' + nombre, camp); await cfgSet('camps', [...names, nombre]); await cfgSet('actual', nombre);
+      CUR = nombre; await loadCamp(nombre);
+      m.textContent = `Listo: inspección ${nombre} con ${list.ext.length} extintores.`;
+      setTimeout(() => go({ v: 'zonas' }), 1000);
+    } catch (e) { m.textContent = 'No se pudo leer: ' + (e.message || e); }
+  };
+}
+
+/* ---------- exportar ---------- */
+const recPaths = (r, code, zone) => {
+  const dir = `Fotos/Zona ${pad(zone)}/`, p = {};
+  for (const s of Object.keys(r.fotos || {})) p[s] = `${dir}${code}_${s}.jpg`;
+  return p;
+};
+const toFill = x => ({ id: x.id, fecha: x.fecha, obs: x.obs, fotoId: x.paths.ID || null,
+  v: x.v.map((y, i) => ({ ok: y.ok, txt: y.txt, foto: y.ok ? null : x.paths['V' + (i + 1)] || null })),
+  vig: { date: x.vig.date || null, txt: x.vig.txt || null, foto: x.paths.V6 || null } });
+const doneRecs = () => [...recs.values()].filter(r => BYID.has(r.id) && estado(r) !== 'INCOMPLETO');
+function localItems() {
+  return doneRecs().map(r => { const e = BYID.get(r.id); const paths = recPaths(r, e.code, e.zone);
+    return { id: r.id, code: e.code, fecha: r.fecha, ts: r.ts, v: r.v, vig: r.vig, obs: r.obs || '', paths,
+      get: s => getFoto(r.fotos[s].k) }; });
+}
+async function build(items, base, withFotos, msg) {
+  const { zip: xz, missing, skipped } = await XlsxFill.fillWorkbook(base, items.map(toFill), LIB);
+  const xlsx = await xz.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  const z = new JSZip(), root = `Inspeccion ${CAMP.nombre}/`;
+  z.file(root + `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx`, xlsx);
+  z.file(root + 'datos.json', JSON.stringify({ app: 'inspeccion-extintores', version: 1, inspeccion: CAMP.nombre, exportado: new Date().toISOString(),
+    registros: items.map(({ get, ...x }) => x) }, null, 1));
+  let ok = 0, fail = 0;
+  if (withFotos) {
+    const all = items.flatMap(x => Object.entries(x.paths).map(([s, p]) => ({ x, s, p })));
+    for (const [i, f] of all.entries()) {
+      msg.textContent = `Agregando fotos ${i + 1} de ${all.length}…`;
+      const b = await f.x.get(f.s).catch(() => null);
+      if (b) { z.file(root + f.p, b); ok++; } else fail++;
+    }
+  }
+  msg.textContent = 'Comprimiendo…';
+  const data = await z.generateAsync({ type: 'blob' }, m => { msg.textContent = `Comprimiendo… ${m.percent.toFixed(0)} %`; });
+  return { data, xlsx, ok, fail, missing, skipped };
+}
+function vExport() {
+  const done = doneRecs(), nf = done.reduce((n, r) => n + Object.keys(r.fotos || {}).length, 0);
+  app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: 'Descargar' }]) +
+    `<h2>Descargar Excel y fotos</h2>
+    <section class="box"><h3>${done.length} extintores inspeccionados · ${nf} fotos</h3>
+      <p class="hint">Se genera un ZIP con la carpeta «Inspeccion ${esc(CAMP.nombre)}», que trae el Excel lleno, la carpeta Fotos ordenada por zona (Fotos/Zona 07/07-26-69_ID.jpg) y un archivo datos.json para juntar descargas de varios equipos. Descomprímelo en OneDrive: cada inspección queda en su propia carpeta y los links del Excel apuntan a su carpeta Fotos.</p>
+      <p class="hint">Se escribe sobre el Excel base de este equipo de la inspección ${esc(CAMP.nombre)}. Si en el Excel ya hay una inspección más reciente de un extintor, se conserva la más reciente.</p></section>
+    <section class="box"><label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="wf" checked style="width:22px;height:22px"> Incluir las fotos</label></section>
+    <div class="top"><button class="btn" id="dl">Descargar ZIP</button><button class="btn sec" id="dlx">Solo el Excel</button></div>
+    <p id="xmsg" class="hint"></p>`;
+  $('dl').onclick = () => exportar(true); $('dlx').onclick = () => exportar(false);
+}
+async function exportar(asZip) {
+  const msg = $('xmsg'), btns = [$('dl'), $('dlx')];
+  btns.forEach(b => b.disabled = true);
+  try {
+    msg.textContent = 'Preparando el Excel…';
+    const items = localItems();
+    const r = await build(items, CAMP.base.data.slice(0), asZip && $('wf').checked, msg);
+    const out = asZip ? await saveFile(r.data, `Inspeccion_${CAMP.nombre}_${today()}.zip`) : await saveFile(r.xlsx, `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx`);
+    if (asZip && $('wf').checked && !RO()) { CAMP.exportTs = Date.now(); await cfgSet('camp:' + CAMP.nombre, CAMP); }
+    msg.textContent = `${out} ${items.length} extintores` + (asZip && $('wf').checked ? `, ${r.ok} fotos.` : '.') + (r.fail ? ` ${r.fail} fotos no se encontraron en el equipo.` : '') + (r.skipped.length ? ` ${r.skipped.length} no se escribieron porque el Excel tenía una inspección más reciente.` : '');
+  } catch (e) { msg.textContent = 'No se pudo generar: ' + (e && e.message || e); }
+  finally { btns.forEach(b => b.disabled = false); }
+}
+
+/* ---------- juntar descargas de varios equipos ---------- */
+function vMerge() {
+  app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: 'Juntar descargas' }]) +
+    `<h2>Juntar descargas de varios equipos</h2>
+    <section class="box"><p class="hint">Elige los ZIP que descargaron las demás personas. Se juntan en un solo Excel con todas las fotos. Si dos personas inspeccionaron el mismo extintor, queda la inspección con la fecha más reciente; si tienen la misma fecha, la que se terminó de último. Solo se aceptan descargas de la inspección ${esc(CAMP.nombre)}.</p>
+      <input type="file" id="zips" accept=".zip,application/zip" multiple>
+      <label style="display:flex;gap:10px;align-items:center;min-height:44px;margin-top:8px"><input type="checkbox" id="mine" checked style="width:22px;height:22px"> Incluir también las inspecciones de este equipo</label></section>
+    <div class="top"><button class="btn" id="mg">Juntar y descargar ZIP</button></div><p id="xmsg" class="hint"></p>`;
+  $('mg').onclick = juntar;
+}
+async function juntar() {
+  const msg = $('xmsg'), files = [...$('zips').files];
+  if (!files.length && !$('mine').checked) { msg.textContent = 'Elige al menos un ZIP.'; return; }
+  $('mg').disabled = true;
+  try {
+    const best = new Map(); let total = 0, conflicts = 0;
+    const offer = x => { total++; const cur = best.get(x.id);
+      if (cur) { conflicts++; if (x.fecha < cur.fecha || (x.fecha === cur.fecha && (x.ts || 0) <= (cur.ts || 0))) return; }
+      best.set(x.id, x); };
+    if ($('mine').checked) localItems().forEach(offer);
+    for (const [i, f] of files.entries()) {
+      msg.textContent = `Leyendo ${f.name} (${i + 1} de ${files.length})…`;
+      const z = await JSZip.loadAsync(await f.arrayBuffer());
+      const dj = z.file(/(^|\/)datos\.json$/)[0];
+      if (!dj) throw new Error(`${f.name} no tiene datos.json. Descárgalo de nuevo desde la app.`);
+      const d = JSON.parse(await dj.async('string')), pre = dj.name.replace(/datos\.json$/, '');
+      if (d.inspeccion !== CAMP.nombre) throw new Error(`${f.name} es de la inspección ${d.inspeccion || 'sin nombre'}, no de ${CAMP.nombre}.`);
+      for (const x of d.registros || []) if (BYID.has(x.id)) offer({ ...x, get: async s => { const e = z.file(pre + x.paths[s]); return e ? await e.async('blob') : null; } });
+    }
+    const items = [...best.values()];
+    const r = await build(items, CAMP.base.data.slice(0), true, msg);
+    const out = await saveFile(r.data, `Inspeccion_${CAMP.nombre}_conjunto_${today()}.zip`);
+    if ($('mine').checked && !RO()) { CAMP.exportTs = Date.now(); await cfgSet('camp:' + CAMP.nombre, CAMP); }
+    msg.textContent = `${out} ${items.length} extintores de ${total} inspecciones leídas` + (conflicts ? ` (${conflicts} repetidas, se dejó la más reciente)` : '') + `, ${r.ok} fotos.` + (r.fail ? ` ${r.fail} fotos no venían en los ZIP.` : '');
+  } catch (e) { msg.textContent = 'No se pudo juntar: ' + (e && e.message || e); }
+  finally { $('mg').disabled = false; }
+}
+
+function snap() {}
+
+/* ---------- arranque ---------- */
+async function start() {
+  idb = await idbOpen();
+  if (!idb) app.innerHTML = '<p class="err">Este navegador no permite guardar datos (¿modo privado?). Abre la app en una ventana normal.</p>';
+  try { navigator.storage?.persist?.(); } catch {}
+  CUR = await cfgGet('actual');
+  if (CUR) await loadCamp(CUR);
+  setSync();
+  go(CAMP ? { v: 'zonas' } : { v: 'setup' });
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+start();
+}
+</script>
+</body>
+</html>

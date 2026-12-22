@@ -3,6 +3,8 @@
 (function (root) {
   const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const COLS = { fecha: 'I', v: ['J', 'K', 'L', 'M', 'N'], vig: 'O', obs: 'Q', fotoId: 'R', fotos: ['S', 'T', 'U', 'V', 'W', 'X'] };
+  // Recorrido (hallazgos generales): clave en Z, fecha en AF, resultado en AG, ruta de foto en AH
+  const REC = { key: 'Z', fecha: 'AF', val: 'AG', foto: 'AH' };
   const colNum = c => c.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
   const refCol = ref => ref.replace(/\d+/g, '');
   const serial = iso => { const [y, m, d] = iso.split('-').map(Number); return (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5; };
@@ -63,6 +65,12 @@
       const v = readVal(cellOf(row, 'A', false));
       if (v != null && /^\d+$/.test(String(v).trim())) idRow.set(+v, row);
     }
+    const recRow = new Map();
+    for (const [n, row] of rows) {
+      if (n < 8) continue;
+      const k = readVal(cellOf(row, REC.key, false));
+      if (k != null && String(k).trim()) recRow.set(String(k).trim(), row);
+    }
     const clear = c => { while (c.firstChild) c.removeChild(c.firstChild); c.removeAttribute('t'); };
     const put = (row, col, val) => {
       const c = cellOf(row, col, true); clear(c);
@@ -82,6 +90,8 @@
 
     if (opts.clearAll) for (const row of idRow.values())
       for (const col of [COLS.fecha, ...COLS.v, COLS.vig, COLS.obs, COLS.fotoId, ...COLS.fotos]) { const c = cellOf(row, col, false); if (c) clear(c); }
+    if (opts.clearAll) for (const row of recRow.values())
+      for (const col of [REC.fecha, REC.val, REC.foto]) { const c = cellOf(row, col, false); if (c) clear(c); }
     let written = 0; const missing = [], skipped = [];
     for (const r of records) {
       const row = idRow.get(r.id);
@@ -97,6 +107,16 @@
       r.v.forEach((x, i) => put(row, COLS.fotos[i], !x.ok && x.foto ? x.foto : null));
       put(row, COLS.fotos[5], r.vig.foto || null);
       written++;
+    }
+    const recMissing = [], recSkipped = [];
+    for (const r of opts.recorrido || []) {
+      const row = recRow.get(r.key);
+      if (!row) { recMissing.push(r.key); continue; }
+      const prev = Number(readVal(cellOf(row, REC.fecha, false)));
+      if (r.fecha && prev && serial(r.fecha) < prev) { recSkipped.push(r.key); continue; }
+      put(row, REC.fecha, r.fecha ? serial(r.fecha) : null);
+      put(row, REC.val, r.ok ? 'OK' : linked(r.txt || '', r.foto));
+      put(row, REC.foto, !r.ok && r.foto ? r.foto : null);
     }
     zip.file(path, ser(doc));
 
@@ -118,7 +138,7 @@
       for (const r of Array.from(rels.getElementsByTagNameNS('*', 'Relationship'))) if (/calcChain/.test(r.getAttribute('Type'))) r.parentNode.removeChild(r);
       zip.file('xl/_rels/workbook.xml.rels', ser(rels));
     }
-    return { written, missing, skipped, zip };
+    return { written, missing, skipped, recMissing, recSkipped, recRows: recRow.size, zip };
   }
 
   // Lee la lista de extintores de la hoja REGISTRO (columnas A a G desde la fila 8)
@@ -145,18 +165,20 @@
       if (t === 'str') return v ? v.textContent : '';
       return v ? +v.textContent : null;
     };
-    const ext = [], zones = {};
+    const ext = [], zones = {}, rec = [];
     for (const row of Array.from(doc.getElementsByTagNameNS('*', 'row'))) {
       if (+row.getAttribute('r') < 8) continue;
       const o = {};
-      for (const c of Array.from(row.getElementsByTagNameNS('*', 'c'))) { const col = refCol(c.getAttribute('r')); if ('ABCDEFG'.includes(col) && col.length === 1) o[col] = val(c); }
+      for (const c of Array.from(row.getElementsByTagNameNS('*', 'c'))) { const col = refCol(c.getAttribute('r')); if (['A','B','C','D','E','F','G','Z','AA','AB','AD','AE'].includes(col)) o[col] = val(c); }
+      if (o.Z != null && String(o.Z).trim() && typeof o.AB === 'number')
+        rec.push({ key: String(o.Z).trim(), code: String(o.AA ?? '').trim(), zone: o.AB, bn: o.AD === '' || o.AD == null ? '' : o.AD, name: String(o.AE ?? '').trim() });
       if (typeof o.A !== 'number' || !o.G) continue;
       const bn = typeof o.D === 'number' ? o.D : String(o.D ?? 'X').trim();
       ext.push({ id: o.A, zone: +o.B, bn, area: String(o.E ?? '').trim(), num: o.F, code: String(o.G).trim() });
       zones[+o.B] = String(o.C ?? '').trim();
     }
     if (!ext.length) throw new Error('No se encontraron extintores en la hoja REGISTRO.');
-    return { ext, zones };
+    return { ext, zones, rec };
   }
   const api = { fillWorkbook, readList };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.XlsxFill = api;

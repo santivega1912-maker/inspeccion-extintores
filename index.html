@@ -73,10 +73,10 @@ textarea{min-height:70px;resize:vertical}
 <script src="xlsxfill.js"></script>
 <script>
 {
-const VARS = ['Ubicación y acceso', 'Altura de instalación', 'Distancias y selección', 'Marcación y señalización', 'Estado físico y presión'];
+const VARS = ['Ubicación y acceso', 'Altura de instalación', 'Selección', 'Marcación y señalización', 'Estado físico y presión'];
 const HINTS = ['Rutas y salidas de evacuación, sin obstrucciones, en gancho, soporte o gabinete (nunca en el piso).',
   'Hasta 18,14 kg: parte superior a máx. 1,53 m. Más de 18,14 kg: máx. 1,07 m. Base a mín. 10,2 cm del suelo.',
-  'Clase A máx. 22,7 m · Clase B 9,15 a 15,25 m · Clase C según riesgo · Clase K máx. 9,15 m en cocinas.',
+  'Clase y agente acordes al riesgo del área (A, B, C, K). Equipos energizados: agente no conductor. Cocinas con aceites: Clase K. La distancia se evalúa aparte, en Recorrido.',
   'Señalización visible a distancia; etiqueta de operación legible y al frente, sin etiquetas tapándola.',
   'Manómetro en verde (CO2: integridad y peso), pasador y marchamo, manguera y boquilla, cilindro sin daños.'];
 const $ = id => document.getElementById(id);
@@ -89,6 +89,9 @@ const app = $('app');
 
 let ZONES = {}, EXT = [], BYID = new Map();
 const recs = new Map();           // id -> registro de inspección
+const rrecs = new Map();          // clave -> hallazgo de recorrido (zona o edificación)
+let rdraft = null;
+const RECL = () => (CAMP && CAMP.list && CAMP.list.rec) || [];
 const urlCache = new Map();
 let view = { v: 'zonas' }, draft = null;
 let CAMP = null, CUR = null; const RO = () => !!CAMP && CAMP.nombre !== CUR;
@@ -144,7 +147,7 @@ const counts = list => { const c = { t: list.length, d: 0, b: 0, co: 0, ca: 0 };
   for (const e of list) { const s = estado(recs.get(e.id)); if (s === 'PENDIENTE' || s === 'INCOMPLETO') continue; c.d++; if (s[0] === 'B') c.b++; else if (s.includes('CORR')) c.co++; else c.ca++; } return c; };
 
 /* ---------- vistas ---------- */
-function go(v) { view = v; if (v.v !== 'form') draft = null; render(); scrollTo(0, 0); snap(); }
+function go(v) { view = v; if (v.v !== 'form') draft = null; if (v.v !== 'rec') rdraft = null; render(); scrollTo(0, 0); snap(); }
 function crumb(parts) {
   return `<nav class="crumb">${parts.map((p, i) => i < parts.length - 1 ? `<button data-go='${esc(JSON.stringify(p.to))}'>${esc(p.t)}</button><span>›</span>` : `<span>${esc(p.t)}</span>`).join('')}</nav>`;
 }
@@ -158,6 +161,7 @@ function render() {
   if (view.v === 'merge') return vMerge();
   if (view.v === 'setup') return vSetup();
   if (view.v === 'insps') return vInsps();
+  if (view.v === 'rec') return vRec();
 }
 function vZonas() {
   const c = counts(EXT);
@@ -167,13 +171,15 @@ function vZonas() {
     <div class="top"><button class="btn sec" data-go='{"v":"export"}'>Descargar Excel y fotos</button><button class="btn sec" data-go='{"v":"merge"}'>Juntar descargas</button><button class="btn sec" data-go='{"v":"insps"}'>Inspecciones</button></div>
     <h3>Elige la zona</h3>
     <div class="list">${Object.keys(ZONES).map(Number).map(z => { const l = EXT.filter(e => e.zone === z), k = counts(l);
-      return `<button class="item${k.t && k.d === k.t ? ' done' : ''}" ${l.length ? '' : 'disabled'} data-go='{"v":"edif","z":${z}}'>
-        <span class="n">${pad(z)}</span><span class="t">${esc(ZONES[z])}<small>${l.length ? `${k.d} de ${k.t} inspeccionados` : 'Sin extintores'}</small>
+      return `<button class="item${k.t && k.d === k.t ? ' done' : ''}" ${l.length || RECL().length ? '' : 'disabled'} data-go='{"v":"edif","z":${z}}'>
+        <span class="n">${pad(z)}</span><span class="t">${esc(ZONES[z])}<small>${l.length ? `${k.d} de ${k.t} inspeccionados` : 'Sin extintores'}${RECL().length ? ' · Recorrido: ' + recStatus(z).t.toLowerCase() : ''}</small>
         ${l.length ? `<span class="bar"><i style="width:${(k.d / k.t * 100).toFixed(0)}%"></i></span>` : ''}</span></button>`; }).join('')}</div>`;
 }
 function vEdif() {
   const z = view.z, gs = groups(z);
   app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(z)} · ${ZONES[z]}` }]) +
+    (RECL().length ? (() => { const st = recStatus(z); return `<button class="item${st.c}" data-go='{"v":"rec","z":${z}}'><span class="chk">${st.c ? '✓' : ''}</span><span class="t"><b>Recorrido de la zona</b><small>Distancias hasta los extintores. Hallazgo general para la zona o puntual por edificación.</small></span><span class="c">${esc(st.t)}</span></button>`; })()
+      : `<p class="hint">Este Excel no tiene la sección Recorrido. Cámbialo por el nuevo en Inspecciones.</p>`) +
     `<h2>Elige la ${z === 13 ? 'atracción' : 'edificación'}</h2><p class="hint">Solo aparecen las que tienen extintores.</p>
     <div class="list">${gs.map(g => { const k = counts(g.items);
       return `<button class="item${k.d === k.t ? ' done' : ''}" data-go='${esc(JSON.stringify({ v: 'ext', z, g: g.key }))}'>
@@ -315,7 +321,7 @@ app.addEventListener('change', async ev => {
   try { draft.blobs[slot] = await compress(t.files[0]); st.textContent = ''; } catch { st.textContent = 'No se pudo leer la foto. Intenta de nuevo.'; }
   t.value = ''; paintPhoto(slot); syncForm();
 });
-$('fbtn').addEventListener('click', () => { if (view.v === 'form' && !$('fbtn').disabled) finish(); });
+$('fbtn').addEventListener('click', () => { if ($('fbtn').disabled) return; if (view.v === 'form') finish(); else if (view.v === 'rec') finishRec(); });
 
 /* ---------- configuración y archivos ---------- */
 const cfgGet = k => tx('cfg', 'readonly', s => s.get(k)).catch(() => null);
@@ -336,13 +342,13 @@ async function saveFile(blob, name) {
 function setList(d) { ZONES = d.zones; EXT = d.ext; BYID.clear(); EXT.forEach(e => BYID.set(e.id, e)); }
 function setSync() { $('sync').textContent = 'Solo en este equipo'; }
 
-const pendingExport = () => [...recs.values()].some(r => r.ts > (CAMP?.exportTs || 0));
+const pendingExport = () => [...recs.values(), ...rrecs.values()].some(r => r.ts > (CAMP?.exportTs || 0));
 async function loadCamp(nombre) {
-  CAMP = await cfgGet('camp:' + nombre); recs.clear();
+  CAMP = await cfgGet('camp:' + nombre); recs.clear(); rrecs.clear();
   if (!CAMP) return;
   setList(CAMP.list);
   const all = await new Promise(res => { const r = idb.transaction('insp').objectStore('insp').getAll(); r.onsuccess = () => res(r.result); r.onerror = () => res([]); }).catch(() => []);
-  all.filter(r => r.camp === nombre).forEach(r => recs.set(r.id, r));
+  all.filter(r => r.camp === nombre).forEach(r => r.tipo === 'rec' ? rrecs.set(r.key, r) : recs.set(r.id, r));
 }
 function vInsps() { vSetup(true); }
 async function vSetup(list) {
@@ -352,6 +358,10 @@ async function vSetup(list) {
   app.innerHTML = (CAMP ? crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: 'Inspecciones' }]) : '') +
     (names.length ? `<h2>Inspecciones</h2><div class="list">${names.slice().reverse().map(n => `<button class="item" data-camp="${esc(n)}">
       <span class="t">Inspección ${esc(n)}<small>${n === CUR ? 'En curso' : 'Cerrada, solo consulta'}${CAMP && CAMP.nombre === n ? ' · abierta ahora' : ''}</small></span></button>`).join('')}</div>` : '') +
+    (CAMP && CAMP.nombre === CUR ? `<h2 style="margin-top:20px">Cambiar el Excel de la inspección ${esc(CUR)}</h2>
+    <section class="box"><p class="hint">Úsalo cuando haya una versión nueva de la herramienta (por ejemplo, con más extintores o con la sección Recorrido). Lo ya inspeccionado se conserva: cada extintor se cruza por su ID.</p>
+      <p class="hint">Excel actual: ${esc(CAMP.base.name)} · ${EXT.length} extintores${RECL().length ? ' · con Recorrido' : ' · sin Recorrido'}</p>
+      <input type="file" id="xl2" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p id="smsg2" class="hint"></p></section>` : '') +
     `<h2 style="margin-top:20px">${names.length ? 'Nueva inspección' : 'Primer uso: nueva inspección'}</h2>
     <section class="box"><p class="hint">Todas las personas que participan deben usar el mismo nombre; solo se juntan descargas con el mismo nombre. Al empezar una nueva, la anterior queda cerrada para consulta y todos los extintores arrancan como pendientes.</p>
       <input type="text" id="cname" value="${def}" maxlength="40" placeholder="Ej.: 2026-12">
@@ -359,6 +369,22 @@ async function vSetup(list) {
       ${warn ? `<p class="err">La inspección ${esc(CUR)} tiene cambios que no has descargado. Descárgala antes de empezar otra; sus datos quedan guardados para consulta.</p>` : ''}
       <input type="file" id="xl" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p id="smsg" class="hint"></p></section>`;
   app.querySelectorAll('[data-camp]').forEach(b => b.onclick = async () => { await loadCamp(b.dataset.camp); go({ v: 'zonas' }); });
+  if ($('xl2')) $('xl2').onchange = async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    const m = $('smsg2'); m.textContent = 'Leyendo el Excel…';
+    try {
+      const raw = await f.arrayBuffer();
+      const list = await XlsxFill.readList(raw.slice(0), LIB);
+      const { zip } = await XlsxFill.fillWorkbook(raw, [], LIB, { clearAll: true });
+      const data = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
+      const ids = new Set(list.ext.map(e => e.id));
+      const kept = [...recs.keys()].filter(id => ids.has(id)).length, out = recs.size - kept;
+      CAMP.base = { name: f.name, date: today(), data }; CAMP.list = list;
+      await cfgSet('camp:' + CAMP.nombre, CAMP); setList(list);
+      m.textContent = `Listo: ${list.ext.length} extintores${list.rec.length ? ', con Recorrido' : ''}. Se conservan ${kept} inspecciones.` + (out ? ` ${out} no están en el nuevo Excel: quedan guardadas pero no aparecen.` : '');
+      ev.target.value = '';
+    } catch (e) { m.textContent = 'No se pudo leer: ' + (e.message || e); }
+  };
   $('xl').onchange = async ev => {
     const f = ev.target.files[0]; if (!f) return;
     const m = $('smsg'), nombre = $('cname').value.trim().replace(/[\\/:*?"<>|]/g, '-');
@@ -379,6 +405,105 @@ async function vSetup(list) {
   };
 }
 
+/* ---------- recorrido (hallazgos generales) ---------- */
+function recStatus(z) {
+  const zr = rrecs.get(pad(z)); const hall = RECL().filter(e => e.zone === z && rrecs.get(e.key) && rrecs.get(e.key).ok === false).length;
+  if (!zr) return { t: hall ? `${hall} hallazgo${hall > 1 ? 's' : ''}, falta la zona` : 'Pendiente', c: '' };
+  return { t: hall ? `${hall} hallazgo${hall > 1 ? 's' : ''}` : 'OK', c: ' done' };
+}
+const recPhotoUI = i => `<div class="ph" id="rph-${i}"><img hidden alt="Foto del hallazgo"><label>Tomar foto<input type="file" accept="image/*" data-rslot="${i}"></label><span class="hint" data-st></span></div>`;
+function vRec() {
+  const z = view.z, els = RECL().filter(e => e.zone === z);
+  if (!els.length) return go({ v: 'edif', z });
+  if (!rdraft || rdraft.z !== z) rdraft = { z, fecha: today(), items: els.map(e => { const r = rrecs.get(e.key);
+    return { e, ok: r ? r.ok : null, txt: r ? r.txt || '' : '', fotos: r ? { ...r.fotos } : {}, blob: null, had: !!r }; }) };
+  const ro = RO();
+  app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(z)}`, to: { v: 'edif', z } }, { t: 'Recorrido' }]) +
+    `<h2>Recorrido · Zona ${pad(z)}</h2><p class="hint">Distancia de recorrido hasta un extintor: Clase A máx. 22,7 m · Clase B 9,15 a 15,25 m · Clase C según el riesgo A o B · Clase K máx. 9,15 m en cocinas.</p>` +
+    rdraft.items.map((it, i) => i === 0
+      ? `<section class="box"><h3>${esc(it.e.code)} · Toda la zona</h3><p class="hint">Hallazgo general para la zona ${esc(ZONES[z] || '')}.</p>
+          <div class="seg"><button type="button" class="okb" data-rok="0">OK</button><button type="button" class="hb" data-rh="0">Hallazgo</button></div>
+          <div data-rz="0" hidden><textarea id="rt0" maxlength="250" placeholder="Describe el hallazgo general">${esc(it.txt)}</textarea>${recPhotoUI(0)}</div></section>
+          ${rdraft.items.length > 1 ? '<h3 style="margin-top:18px">Observación puntual por edificación (opcional)</h3>' : ''}`
+      : `<section class="box"><h3>${esc(it.e.code)} · ${esc(it.e.name)}</h3>
+          <div data-radd="${i}"><button type="button" class="btn sec" data-rh="${i}">Agregar hallazgo</button></div>
+          <div data-rz="${i}" hidden><textarea id="rt${i}" maxlength="250" placeholder="Describe el hallazgo en esta edificación">${esc(it.txt)}</textarea>${recPhotoUI(i)}
+          <button type="button" class="btn sec" style="margin-top:8px" data-rdel="${i}">Quitar hallazgo</button></div></section>`).join('') +
+    `<section class="box"><h3>Fecha del recorrido</h3><input type="date" id="rfecha" value="${esc(rdraft.fecha)}"></section>`;
+  rdraft.items.forEach((_, i) => paintRecPhoto(i));
+  syncRec();
+  if (ro) { app.querySelectorAll('section input, section textarea, section button').forEach(x => x.disabled = true); app.querySelectorAll('.ph label').forEach(x => x.hidden = true); return; }
+  $('foot').hidden = false; $('fbtn').textContent = 'Terminar';
+}
+async function paintRecPhoto(i) {
+  const box = $('rph-' + i); if (!box) return;
+  const it = rdraft.items[i], img = box.querySelector('img');
+  let u = null;
+  if (it.blob) u = URL.createObjectURL(it.blob);
+  else if (it.fotos.F && it.fotos.F.k) { const b = await getFoto(it.fotos.F.k); if (b) u = URL.createObjectURL(b); }
+  if (u) { img.src = u; img.hidden = false; }
+  box.querySelector('label').firstChild.textContent = u ? 'Cambiar foto' : 'Tomar foto';
+}
+function syncRec() {
+  if (view.v !== 'rec' || !rdraft) return;
+  rdraft.items.forEach((it, i) => {
+    if (i === 0) {
+      document.querySelector('[data-rok="0"]').classList.toggle('on', it.ok === true);
+      document.querySelector('[data-rh="0"]').classList.toggle('on', it.ok === false);
+    } else document.querySelector(`[data-radd="${i}"]`).hidden = it.ok === false;
+    document.querySelector(`[data-rz="${i}"]`).hidden = it.ok !== false;
+  });
+  const miss = [];
+  if (rdraft.items[0].ok == null) miss.push('resultado de toda la zona');
+  rdraft.items.forEach(it => { if (it.ok === false && !it.txt.trim()) miss.push('descripción ' + it.e.code); });
+  if (!rdraft.fecha) miss.push('fecha');
+  const n = rdraft.items.filter(it => it.ok === false).length;
+  $('fmsg').textContent = miss.length ? 'Falta: ' + miss.join(', ') : n ? `${n} hallazgo${n > 1 ? 's' : ''} de recorrido` : 'Recorrido OK';
+  $('fbtn').disabled = miss.length > 0;
+}
+async function finishRec() {
+  const ts = Date.now(), z = rdraft.z;
+  for (const it of rdraft.items) {
+    const id = CAMP.nombre + '|rec|' + it.e.key;
+    if (it.ok == null) { if (it.had) { rrecs.delete(it.e.key); try { await tx('insp', 'readwrite', s => s.delete(id)); } catch {} } continue; }
+    const fotos = it.ok === false ? { ...it.fotos } : {};
+    if (it.ok === false && it.blob) { const k = `${CAMP.nombre}_rec_${it.e.key}_${ts}`; await putFoto(k, it.blob); fotos.F = { k }; }
+    const r = { camp: CAMP.nombre, tipo: 'rec', key: it.e.key, zone: z, fecha: rdraft.fecha, ok: it.ok, txt: it.ok === false ? it.txt.trim() : '', fotos, ts };
+    rrecs.set(r.key, r);
+    try { await tx('insp', 'readwrite', s => s.put(r, id)); } catch {}
+  }
+  rdraft = null; go({ v: 'edif', z });
+}
+app.addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b || !rdraft || view.v !== 'rec') return;
+  if (b.dataset.rok != null) rdraft.items[+b.dataset.rok].ok = true;
+  else if (b.dataset.rh != null) { const i = +b.dataset.rh; rdraft.items[i].ok = false; setTimeout(() => $('rt' + i)?.focus(), 0); }
+  else if (b.dataset.rdel != null) { const it = rdraft.items[+b.dataset.rdel]; it.ok = null; it.blob = null; }
+  else return;
+  syncRec();
+});
+app.addEventListener('input', ev => {
+  const t = ev.target; if (!rdraft || view.v !== 'rec') return;
+  if (/^rt\d+$/.test(t.id)) rdraft.items[+t.id.slice(2)].txt = t.value;
+  else if (t.id === 'rfecha') rdraft.fecha = t.value;
+  else return;
+  syncRec();
+});
+app.addEventListener('change', async ev => {
+  const t = ev.target; if (t.dataset.rslot == null || !t.files[0] || !rdraft) return;
+  const i = +t.dataset.rslot, st = $('rph-' + i).querySelector('[data-st]');
+  st.textContent = 'Procesando foto…';
+  try { rdraft.items[i].blob = await compress(t.files[0]); st.textContent = ''; } catch { st.textContent = 'No se pudo leer la foto. Intenta de nuevo.'; }
+  t.value = ''; paintRecPhoto(i);
+});
+const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
+function localRecItems() {
+  const els = new Map(RECL().map(e => [e.key, e]));
+  return [...rrecs.values()].filter(r => els.has(r.key)).map(r => { const e = els.get(r.key);
+    const paths = r.fotos && r.fotos.F ? { F: `Fotos/Zona ${pad(e.zone)}/Recorrido_${e.code}${e.bn === 'X' ? '_' + slug(e.name) : ''}.jpg` } : {};
+    return { key: r.key, code: e.code, zone: e.zone, fecha: r.fecha, ts: r.ts, ok: r.ok, txt: r.txt, paths, get: () => getFoto(r.fotos.F.k) }; });
+}
+
 /* ---------- exportar ---------- */
 const recPaths = (r, code, zone) => {
   const dir = `Fotos/Zona ${pad(zone)}/`, p = {};
@@ -394,16 +519,17 @@ function localItems() {
     return { id: r.id, code: e.code, fecha: r.fecha, ts: r.ts, v: r.v, vig: r.vig, obs: r.obs || '', paths,
       get: s => getFoto(r.fotos[s].k) }; });
 }
-async function build(items, base, withFotos, msg) {
-  const { zip: xz, missing, skipped } = await XlsxFill.fillWorkbook(base, items.map(toFill), LIB);
+async function build(items, base, withFotos, msg, ritems = []) {
+  const { zip: xz, missing, skipped, recMissing, recRows } = await XlsxFill.fillWorkbook(base, items.map(toFill), LIB,
+    { recorrido: ritems.map(x => ({ key: x.key, fecha: x.fecha, ok: x.ok, txt: x.txt, foto: x.paths.F || null })) });
   const xlsx = await xz.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   const z = new JSZip(), root = `Inspeccion ${CAMP.nombre}/`;
   z.file(root + `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx`, xlsx);
   z.file(root + 'datos.json', JSON.stringify({ app: 'inspeccion-extintores', version: 1, inspeccion: CAMP.nombre, exportado: new Date().toISOString(),
-    registros: items.map(({ get, ...x }) => x) }, null, 1));
+    registros: items.map(({ get, ...x }) => x), recorrido: ritems.map(({ get, ...x }) => x) }, null, 1));
   let ok = 0, fail = 0;
   if (withFotos) {
-    const all = items.flatMap(x => Object.entries(x.paths).map(([s, p]) => ({ x, s, p })));
+    const all = [...items, ...ritems].flatMap(x => Object.entries(x.paths).map(([s, p]) => ({ x, s, p })));
     for (const [i, f] of all.entries()) {
       msg.textContent = `Agregando fotos ${i + 1} de ${all.length}…`;
       const b = await f.x.get(f.s).catch(() => null);
@@ -412,7 +538,7 @@ async function build(items, base, withFotos, msg) {
   }
   msg.textContent = 'Comprimiendo…';
   const data = await z.generateAsync({ type: 'blob' }, m => { msg.textContent = `Comprimiendo… ${m.percent.toFixed(0)} %`; });
-  return { data, xlsx, ok, fail, missing, skipped };
+  return { data, xlsx, ok, fail, missing, skipped, recLost: ritems.length && !recRows ? ritems.length : recMissing.length };
 }
 function vExport() {
   const done = doneRecs(), nf = done.reduce((n, r) => n + Object.keys(r.fotos || {}).length, 0);
@@ -431,11 +557,11 @@ async function exportar(asZip) {
   btns.forEach(b => b.disabled = true);
   try {
     msg.textContent = 'Preparando el Excel…';
-    const items = localItems();
-    const r = await build(items, CAMP.base.data.slice(0), asZip && $('wf').checked, msg);
+    const items = localItems(), ritems = localRecItems();
+    const r = await build(items, CAMP.base.data.slice(0), asZip && $('wf').checked, msg, ritems);
     const out = asZip ? await saveFile(r.data, `Inspeccion_${CAMP.nombre}_${today()}.zip`) : await saveFile(r.xlsx, `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx`);
     if (asZip && $('wf').checked && !RO()) { CAMP.exportTs = Date.now(); await cfgSet('camp:' + CAMP.nombre, CAMP); }
-    msg.textContent = `${out} ${items.length} extintores` + (asZip && $('wf').checked ? `, ${r.ok} fotos.` : '.') + (r.fail ? ` ${r.fail} fotos no se encontraron en el equipo.` : '') + (r.skipped.length ? ` ${r.skipped.length} no se escribieron porque el Excel tenía una inspección más reciente.` : '');
+    msg.textContent = `${out} ${items.length} extintores` + (asZip && $('wf').checked ? `, ${r.ok} fotos.` : '.') + (r.fail ? ` ${r.fail} fotos no se encontraron en el equipo.` : '') + (r.skipped.length ? ` ${r.skipped.length} no se escribieron porque el Excel tenía una inspección más reciente.` : '') + (ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel: cámbialo por el nuevo en Inspecciones.` : '');
   } catch (e) { msg.textContent = 'No se pudo generar: ' + (e && e.message || e); }
   finally { btns.forEach(b => b.disabled = false); }
 }
@@ -459,7 +585,11 @@ async function juntar() {
     const offer = x => { total++; const cur = best.get(x.id);
       if (cur) { conflicts++; if (x.fecha < cur.fecha || (x.fecha === cur.fecha && (x.ts || 0) <= (cur.ts || 0))) return; }
       best.set(x.id, x); };
-    if ($('mine').checked) localItems().forEach(offer);
+    const bestR = new Map();
+    const offerR = x => { const cur = bestR.get(x.key);
+      if (cur && (x.fecha < cur.fecha || (x.fecha === cur.fecha && (x.ts || 0) <= (cur.ts || 0)))) return;
+      bestR.set(x.key, x); };
+    if ($('mine').checked) { localItems().forEach(offer); localRecItems().forEach(offerR); }
     for (const [i, f] of files.entries()) {
       msg.textContent = `Leyendo ${f.name} (${i + 1} de ${files.length})…`;
       const z = await JSZip.loadAsync(await f.arrayBuffer());
@@ -468,12 +598,13 @@ async function juntar() {
       const d = JSON.parse(await dj.async('string')), pre = dj.name.replace(/datos\.json$/, '');
       if (d.inspeccion !== CAMP.nombre) throw new Error(`${f.name} es de la inspección ${d.inspeccion || 'sin nombre'}, no de ${CAMP.nombre}.`);
       for (const x of d.registros || []) if (BYID.has(x.id)) offer({ ...x, get: async s => { const e = z.file(pre + x.paths[s]); return e ? await e.async('blob') : null; } });
+      for (const x of d.recorrido || []) offerR({ ...x, paths: x.paths || {}, get: async () => { const e = z.file(pre + x.paths.F); return e ? await e.async('blob') : null; } });
     }
-    const items = [...best.values()];
-    const r = await build(items, CAMP.base.data.slice(0), true, msg);
+    const items = [...best.values()], ritems = [...bestR.values()];
+    const r = await build(items, CAMP.base.data.slice(0), true, msg, ritems);
     const out = await saveFile(r.data, `Inspeccion_${CAMP.nombre}_conjunto_${today()}.zip`);
     if ($('mine').checked && !RO()) { CAMP.exportTs = Date.now(); await cfgSet('camp:' + CAMP.nombre, CAMP); }
-    msg.textContent = `${out} ${items.length} extintores de ${total} inspecciones leídas` + (conflicts ? ` (${conflicts} repetidas, se dejó la más reciente)` : '') + `, ${r.ok} fotos.` + (r.fail ? ` ${r.fail} fotos no venían en los ZIP.` : '');
+    msg.textContent = `${out} ${items.length} extintores de ${total} inspecciones leídas` + (conflicts ? ` (${conflicts} repetidas, se dejó la más reciente)` : '') + `, ${r.ok} fotos.` + (ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.fail ? ` ${r.fail} fotos no venían en los ZIP.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel.` : '');
   } catch (e) { msg.textContent = 'No se pudo juntar: ' + (e && e.message || e); }
   finally { $('mg').disabled = false; }
 }
@@ -489,7 +620,15 @@ async function start() {
   if (CUR) await loadCamp(CUR);
   setSync();
   go(CAMP ? { v: 'zonas' } : { v: 'setup' });
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!had) return;
+      const s = $('sync'); s.textContent = 'Versión nueva: toca para actualizar'; s.style.cursor = 'pointer';
+      s.onclick = () => { if (!draft && !rdraft) location.reload(); else s.textContent = 'Termina el formulario y toca de nuevo'; };
+    });
+  }
 }
 start();
 }

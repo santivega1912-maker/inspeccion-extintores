@@ -1,5 +1,5 @@
 // Guarda la app en el teléfono para que abra sin internet. No guarda ni envía datos de inspección.
-const CACHE = 'extintores-v3';
+const CACHE = 'extintores-v4';
 const FILES = ['./', './index.html', './jszip.min.js', './xlsxfill.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE)
   .then(c => c.addAll(FILES.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));

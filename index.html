@@ -132,11 +132,13 @@ const isDone = id => { const r = recs.get(id); return !!r && estado(r) !== 'INCO
 function groups(zone) {
   const m = new Map();
   for (const e of EXT.filter(e => e.zone === zone)) {
-    const key = e.bn === 'X' ? 'X|' + e.area : String(e.bn);
-    if (!m.has(key)) m.set(key, { key, bn: e.bn, items: [] });
+    // sin número de edificación: se agrupa por nombre, sin el consecutivo final (« - 1», « - 2»)
+    const base = e.bn === 'X' ? e.area.replace(/ - \d+$/, '') : null, key = base != null ? 'X|' + base : String(e.bn);
+    if (!m.has(key)) m.set(key, { key, bn: e.bn, name: base, items: [] });
     m.get(key).items.push(e);
   }
   for (const g of m.values()) {
+    if (g.name != null) continue;
     const areas = [...new Set(g.items.map(e => e.area))];
     const first = [...new Set(areas.map(a => a.split(' - ')[0]))];
     g.name = areas.length > 1 && first.length === 1 ? first[0] : areas.sort((a, b) => a.length - b.length)[0];

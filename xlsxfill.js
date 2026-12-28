@@ -86,12 +86,63 @@
       t.setAttribute('xml:space', 'preserve'); t.textContent = String(val);
       is.appendChild(t); c.appendChild(is);
     };
-    const linked = (text, foto) => foto ? { f: `HYPERLINK("${q(foto)}","${q(text)}")`, text } : text;
+    // Hipervínculos nativos de celda hacia las fotos (no fórmulas HYPERLINK, que Excel no abre
+    // cuando otra hoja toma ese texto con INDEX). Las rutas son relativas a la carpeta del Excel.
+    const RNS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+    const HL_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink';
+    const relsPath = path.replace(/([^/]+)$/, '_rels/$1.rels');
+    const hadRels = !!zip.file(relsPath);
+    const sRels = hadRels ? await parse(relsPath)
+      : new DOMParser().parseFromString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${RNS}"></Relationships>`, 'application/xml');
+    const relList = () => Array.from(sRels.getElementsByTagNameNS('*', 'Relationship'));
+    const relIds = new Set(relList().map(r => r.getAttribute('Id')));
+    let relN = 0;
+    const newRid = () => { let id; do { id = 'rIdFoto' + (++relN); } while (relIds.has(id)); relIds.add(id); return id; };
+    let hls = doc.getElementsByTagNameNS(ns, 'hyperlinks')[0] || null;
+    const hlByRef = new Map();
+    if (hls) for (const h of Array.from(hls.getElementsByTagNameNS(ns, 'hyperlink'))) hlByRef.set(h.getAttribute('ref'), h);
+    const AFTER = ['printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'rowBreaks', 'colBreaks', 'customProperties', 'cellWatches', 'ignoredErrors',
+      'smartTags', 'drawing', 'legacyDrawing', 'legacyDrawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
+    const enc = p => p.split('/').map(encodeURIComponent).join('/');
+    let linksTouched = false;
+    const setLink = (ref, foto) => {
+      const old = hlByRef.get(ref);
+      if (old) {
+        const id = old.getAttributeNS(NS_R, 'id') || old.getAttribute('r:id');
+        const rel = relList().find(r => r.getAttribute('Id') === id);
+        if (rel) rel.parentNode.removeChild(rel);
+        old.parentNode.removeChild(old); hlByRef.delete(ref); linksTouched = true;
+      }
+      if (!foto) return;
+      if (!hls) {
+        hls = doc.createElementNS(ns, 'hyperlinks');
+        const after = AFTER.map(n => doc.getElementsByTagNameNS(ns, n)[0]).find(Boolean) || null;
+        doc.documentElement.insertBefore(hls, after);
+      }
+      const id = newRid(), rel = sRels.createElementNS(RNS, 'Relationship');
+      rel.setAttribute('Id', id); rel.setAttribute('Type', HL_TYPE); rel.setAttribute('Target', enc(foto)); rel.setAttribute('TargetMode', 'External');
+      sRels.documentElement.appendChild(rel);
+      const h = doc.createElementNS(ns, 'hyperlink'); h.setAttribute('ref', ref); h.setAttributeNS(NS_R, 'r:id', id);
+      hls.appendChild(h); hlByRef.set(ref, h); linksTouched = true;
+    };
+    const putL = (row, col, val, foto) => { put(row, col, val); setLink(col + row.getAttribute('r'), val == null || val === '' ? null : foto); };
+    // Convierte los vínculos hechos con fórmula HYPERLINK por versiones anteriores
+    const LEG = /^HYPERLINK\("((?:[^"]|"")*)","((?:[^"]|"")*)"\)$/;
+    let legacy = 0;
+    for (const [n, row] of rows) {
+      if (n < 8) continue;
+      for (const col of [...COLS.v, COLS.vig, REC.val]) {
+        const c = cellOf(row, col, false); if (!c) continue;
+        const f = c.getElementsByTagNameNS(ns, 'f')[0]; if (!f) continue;
+        const m = LEG.exec(f.textContent.trim()); if (!m) continue;
+        putL(row, col, m[2].replace(/""/g, '"'), m[1].replace(/""/g, '"')); legacy++;
+      }
+    }
 
     if (opts.clearAll) for (const row of idRow.values())
-      for (const col of [COLS.fecha, ...COLS.v, COLS.vig, COLS.obs, COLS.fotoId, ...COLS.fotos]) { const c = cellOf(row, col, false); if (c) clear(c); }
+      for (const col of [COLS.fecha, ...COLS.v, COLS.vig, COLS.obs, COLS.fotoId, ...COLS.fotos]) { const c = cellOf(row, col, false); if (c) clear(c); setLink(col + row.getAttribute('r'), null); }
     if (opts.clearAll) for (const row of recRow.values())
-      for (const col of [REC.fecha, REC.val, REC.foto]) { const c = cellOf(row, col, false); if (c) clear(c); }
+      for (const col of [REC.fecha, REC.val, REC.foto]) { const c = cellOf(row, col, false); if (c) clear(c); setLink(col + row.getAttribute('r'), null); }
     let written = 0; const missing = [], skipped = [];
     for (const r of records) {
       const row = idRow.get(r.id);
@@ -99,9 +150,9 @@
       const prev = Number(readVal(cellOf(row, COLS.fecha, false)));
       if (r.fecha && prev && serial(r.fecha) < prev) { skipped.push(r.id); continue; }
       put(row, COLS.fecha, r.fecha ? serial(r.fecha) : null);
-      r.v.forEach((x, i) => put(row, COLS.v[i], x.ok ? 'OK' : linked(x.txt || '', x.foto)));
-      if (r.vig.txt) put(row, COLS.vig, linked(r.vig.txt, r.vig.foto));
-      else put(row, COLS.vig, r.vig.date ? serial(r.vig.date) : null);
+      r.v.forEach((x, i) => putL(row, COLS.v[i], x.ok ? 'OK' : (x.txt || ''), x.ok ? null : x.foto));
+      if (r.vig.txt) putL(row, COLS.vig, r.vig.txt, r.vig.foto);
+      else putL(row, COLS.vig, r.vig.date ? serial(r.vig.date) : null, r.vig.foto);
       put(row, COLS.obs, r.obs || null);
       put(row, COLS.fotoId, r.fotoId || null);
       r.v.forEach((x, i) => put(row, COLS.fotos[i], !x.ok && x.foto ? x.foto : null));
@@ -115,10 +166,20 @@
       const prev = Number(readVal(cellOf(row, REC.fecha, false)));
       if (r.fecha && prev && serial(r.fecha) < prev) { recSkipped.push(r.key); continue; }
       put(row, REC.fecha, r.fecha ? serial(r.fecha) : null);
-      put(row, REC.val, r.ok ? 'OK' : linked(r.txt || '', r.foto));
+      putL(row, REC.val, r.ok ? 'OK' : (r.txt || ''), r.ok ? null : r.foto);
       put(row, REC.foto, !r.ok && r.foto ? r.foto : null);
     }
+    if (hls && !hls.getElementsByTagNameNS(ns, 'hyperlink').length) { hls.parentNode.removeChild(hls); hls = null; }
     zip.file(path, ser(doc));
+    if (linksTouched || hadRels) {
+      if (relList().length) zip.file(relsPath, ser(sRels)); else if (hadRels) zip.remove(relsPath);
+      const ct = await parse('[Content_Types].xml');
+      if (!Array.from(ct.getElementsByTagNameNS('*', 'Default')).some(d => d.getAttribute('Extension') === 'rels')) {
+        const d = ct.createElementNS(ct.documentElement.namespaceURI, 'Default');
+        d.setAttribute('Extension', 'rels'); d.setAttribute('ContentType', 'application/vnd.openxmlformats-package.relationships+xml');
+        ct.documentElement.insertBefore(d, ct.documentElement.firstChild); zip.file('[Content_Types].xml', ser(ct));
+      }
+    }
 
     // que Excel recalcule todo al abrir
     let calc = wbDoc.getElementsByTagNameNS('*', 'calcPr')[0];
@@ -138,7 +199,7 @@
       for (const r of Array.from(rels.getElementsByTagNameNS('*', 'Relationship'))) if (/calcChain/.test(r.getAttribute('Type'))) r.parentNode.removeChild(r);
       zip.file('xl/_rels/workbook.xml.rels', ser(rels));
     }
-    return { written, missing, skipped, recMissing, recSkipped, recRows: recRow.size, zip };
+    return { written, missing, skipped, recMissing, recSkipped, recRows: recRow.size, legacy, links: hlByRef.size, zip };
   }
 
   // Lee la lista de extintores de la hoja REGISTRO (columnas A a G desde la fila 8)

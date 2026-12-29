@@ -47,7 +47,7 @@ section.box h3{margin:0 0 4px;font:600 17px/1.3 Inter,sans-serif}
 .seg button{min-height:44px;border-radius:10px;border:2px solid var(--line);background:transparent;color:var(--ink);font:600 16px Inter,sans-serif;cursor:pointer}
 .seg button.on.okb{border-color:var(--ok);background:var(--okbg);color:var(--ok)}
 .seg button.on.hb{border-color:var(--bad);background:var(--badbg);color:var(--bad)}
-textarea,input[type=date],input[type=text]{width:100%;font:16px Inter,sans-serif;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);margin-top:8px}
+textarea,select,input[type=date],input[type=text]{width:100%;font:16px Inter,sans-serif;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);margin-top:8px}
 textarea{min-height:70px;resize:vertical}
 .btn{min-height:48px;padding:0 18px;border-radius:12px;border:0;background:var(--red);color:#fff;font:600 16px Inter,sans-serif;cursor:pointer}
 .btn.sec{background:transparent;color:var(--ink);border:2px solid var(--line)}
@@ -61,6 +61,12 @@ textarea{min-height:70px;resize:vertical}
 .foot .msg{flex:1;font-size:13px;color:var(--mute)}
 .top{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
 .err{color:var(--bad);font-size:14px}
+.p-OK{background:var(--okbg);color:var(--ok)}.p-HALL{background:var(--badbg);color:var(--bad)}
+.res{margin-top:8px;padding:10px 12px;border-radius:10px;font-size:15px}.res.r-OK{background:var(--okbg)}.res.r-HALL{background:var(--badbg)}.res.r-PEND{background:var(--warnbg)}
+.apo{border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px}
+.apo .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.apo .row input[type=text]{flex:1;min-width:9em;margin-top:0}
+.ck{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px}.ck input{width:22px;height:22px;flex:none}
+.st{font-size:14px;margin-top:4px}.st .y{color:var(--ok)}.st .n{color:var(--bad)}.st .w{color:var(--warn)}
 :focus-visible{outline:3px solid #1240e0;outline-offset:2px}
 @media(max-width:480px){.sum{grid-template-columns:repeat(2,minmax(0,1fr))}h2{font-size:21px}}
 </style>
@@ -71,6 +77,7 @@ textarea{min-height:70px;resize:vertical}
 <div class="foot" id="foot" hidden><div class="in"><span class="msg" id="fmsg"></span><button class="btn" id="fbtn"></button></div></div>
 <script src="jszip.min.js"></script>
 <script src="xlsxfill.js"></script>
+<script src="reglas.js"></script>
 <script>
 {
 const VARS = ['Ubicación y acceso', 'Altura de instalación', 'Selección', 'Marcación y señalización', 'Estado físico y presión'];
@@ -118,7 +125,7 @@ const saveRec = async r => { recs.set(r.id, r); try { await tx('insp', 'readwrit
 /* ---------- estado ---------- */
 function estado(r) {
   if (!r) return 'PENDIENTE';
-  const vs = r.v || [];
+  const vs = effV(r) || [];
   if (vs.length < 5 || vs.some(x => x.ok == null) || !(r.vig && (r.vig.txt || r.vig.date))) return 'INCOMPLETO';
   if (r.vig.txt || r.vig.date < r.fecha) return 'REQUIERE CAMBIO';
   if (vs.some(x => !x.ok) || r.vig.date <= addDays(r.fecha, 30)) return 'REQUIERE CORRECCIÓN';
@@ -127,6 +134,159 @@ function estado(r) {
 const pillCls = e => e.startsWith('BUEN') ? 'p-BUEN' : e.includes('CORR') ? 'p-CORR' : e.includes('CAMB') ? 'p-CAMB' : 'p-PEND';
 const pill = e => `<span class="pill ${pillCls(e)}">${esc(e.charAt(0) + e.slice(1).toLowerCase())}</span>`;
 const isDone = id => { const r = recs.get(id); return !!r && estado(r) !== 'INCOMPLETO'; };
+
+/* ---------- selección y recorrido automáticos ---------- */
+const FX = () => (CAMP && CAMP.reglas) || null;
+const BYCODE = new Map();
+const NOEXT = Reglas.NOEXT, NOEXT_TXT = 'No hay extintor en la ubicación.';
+const selV = s => s.res === 'Hallazgo' ? { ok: false, txt: s.txt } : s.res === 'Pendiente' ? { ok: false, txt: 'Pendiente: ' + (s.falta || 'falta un dato.') } : { ok: true, txt: '' };
+const selOf = (code, tipo, cap) => Reglas.seleccion(FX(), code, tipo ? { tipo, cap: cap || '' } : null);
+function effV(r) {
+  const fx = FX(), e = r && BYID.get(r.id);
+  if (!r || !fx || !r.tipo || !e || !fx.ubic[e.code]) return r && r.v;
+  const v = r.v.map(x => ({ ...x }));
+  if (v[2]) v[2] = { ...v[2], ...selV(selOf(e.code, r.tipo, r.cap)) };
+  return v;
+}
+let insOverride = null;
+const insOf = code => {
+  if (insOverride && insOverride.code === code) return insOverride.ins;
+  const e = BYCODE.get(code), r = e && recs.get(e.id);
+  return r && r.tipo && estado(r) !== 'INCOMPLETO' ? { tipo: r.tipo, cap: r.cap || '' } : null;
+};
+let EDIDX = null;
+function edIndex() {
+  const fx = FX(); if (!fx) return null;
+  if (EDIDX && EDIDX.fx === fx) return EDIDX;
+  const byCode = new Map(), noOwn = new Map();
+  fx.edif.forEach((ed, i) => {
+    const own = fx.pares.filter(p => p.e === ed.nombre && p.rel === 'Propio');
+    for (const p of own) { if (!byCode.has(p.code)) byCode.set(p.code, []); if (!byCode.get(p.code).includes(i)) byCode.get(p.code).push(i); }
+    if (!own.length) { const z = parseInt(ed.code, 10); if (!noOwn.has(z)) noOwn.set(z, []); noOwn.get(z).push(i); }
+  });
+  return EDIDX = { fx, byCode, noOwn };
+}
+const edsOf = code => (edIndex()?.byCode.get(code)) || [];
+const noOwnOf = z => (edIndex()?.noOwn.get(z)) || [];
+const edZone = ed => parseInt(ed.code, 10);
+const apOf = nombre => { const r = rrecs.get('ap|' + nombre); return r ? r.ap : null; };
+const recOf = (i, ap) => { const fx = FX(), ed = fx.edif[i]; return Reglas.recorrido(fx, ed, insOf, ap !== undefined ? ap : apOf(ed.nombre)); };
+const recLabel = r => r.res === 'OK' ? 'OK' : r.res === 'Hallazgo' ? 'Hallazgo' : /^Esperando/.test(r.falta) ? 'Esperando inspección' : 'Pendiente';
+const recCls = l => l === 'OK' ? 'OK' : l === 'Hallazgo' ? 'HALL' : 'PEND';
+const recPill = l => `<span class="pill ${l === 'OK' ? 'p-OK' : l === 'Hallazgo' ? 'p-HALL' : 'p-PEND'}">Recorrido: ${esc(l.toLowerCase())}</span>`;
+const worst = ls => ls.includes('Hallazgo') ? 'Hallazgo' : ls.includes('Pendiente') ? 'Pendiente' : ls.includes('Esperando inspección') ? 'Esperando inspección' : 'OK';
+function zoneRec(z) {
+  const fx = FX(); const c = { OK: 0, Hallazgo: 0, Pendiente: 0 };
+  fx.edif.forEach((ed, i) => { if (edZone(ed) === z) c[recOf(i).res]++; });
+  return c;
+}
+
+/* apoyos que se escriben en el formulario */
+let apd = new Map();
+function apState(i) {
+  const fx = FX(), ed = fx.edif[i];
+  if (!apd.has(ed.nombre)) {
+    const cur = apOf(ed.nombre);
+    const apoyos = (cur ? cur.apoyos : Reglas.apoyosFijos(fx, ed.nombre)).map(a => ({ ...a }));
+    const resp = cur ? cur.resp || {} : ed.resp || {};
+    const ning = cur && cur.ning ? { ...cur.ning } : {};
+    if (!cur || !cur.ning) for (const k of Reglas.CLS) ning[k] = !!resp[k] && !apoyos.some(a => Reglas.paraDeApoyo(ed, a).includes(k));
+    apd.set(ed.nombre, { i, apoyos, ning, touched: false });
+  }
+  return apd.get(ed.nombre);
+}
+function apFromState(st, ed) {
+  const apoyos = st.apoyos.filter(a => a.code.trim()).map(a => ({ code: a.code.trim().toUpperCase(), a: a.a || '', b: a.b || '', k: a.k || '' }));
+  const resp = {};
+  for (const k of Reglas.CLS) resp[k] = !!st.ning[k] || apoyos.some(a => Reglas.paraDeApoyo(ed, a).includes(k));
+  return { apoyos, resp, ning: { ...st.ning } };
+}
+function apStatus(a, fila, need) {
+  const code = a.code.trim().toUpperCase();
+  if (!code) return '<span class="w">Escribe el código del extintor.</span>';
+  if (!BYCODE.has(code)) return '<span class="n">Ese código no está en la lista de extintores.</span>';
+  if (!fila) return '';
+  if (!fila.ins) return `<span class="w">Esperando inspección de ${esc(code)}.</span>`;
+  const parts = need.filter(k => fila.m[k]).map(k => { const m = fila.m[k];
+    if (m === 'Sí') return `<span class="y">Cubre clase ${k}.</span>`;
+    if (m[0] === '[') return `<span class="n">No cubre clase ${k}: ${esc(m.slice(1, -1))}${m === '[no cubre esa clase]' ? ' (es ' + esc(fila.ins.tipo) + ')' : ''}.</span>`;
+    return `<span class="w">Clase ${k}: ${esc(m.slice(1, -1))}.</span>`; });
+  return parts.length ? parts.join(' ') : `<span class="w">Confirma la distancia.</span>`;
+}
+const distSel = (key, kind, val, opts) => {
+  const all = val && !opts.some(o => o[0] === val) ? [...opts, [val, val]] : opts;
+  return `<select data-${kind}="${key}">${all.map(([v, t]) => `<option value="${esc(v)}" ${v === (val || '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+};
+function recBox(i) {
+  const fx = FX(), ed = fx.edif[i], st = apState(i);
+  const r = recOf(i, st.touched ? apFromState(st, ed) : undefined);
+  const need = r.req.filter(k => r.ownOnly[k] === 'No');
+  const lbl = recLabel(r);
+  let h = `<div class="res r-${recCls(lbl)}"><b>Recorrido: ${esc(lbl)}</b>${r.res === 'Hallazgo' ? '<br>' + esc(r.txt) : ''}${r.res !== 'OK' && r.falta ? '<br>' + esc(r.falta) : ''}</div>`;
+  if (need.length) {
+    const askA = need.includes('A') || (need.includes('C') && ed.distC !== 'La de clase B');
+    const askB = need.includes('B') || (need.includes('C') && ed.distC === 'La de clase B');
+    const askK = need.includes('K');
+    const unc = need.filter(k => r.cls[k] !== 'Cubierta');
+    h += `<p class="hint" style="margin-top:10px">${r.propios.length ? 'Los extintores propios no cubren' : 'No tiene extintor propio: debe cubrirla un extintor cercano para'} ${need.map(k => Reglas.CLS_TXT[k]).join(', ')}.` +
+      (unc.length ? ` Falta: ${unc.map(k => `clase ${k}, con un extintor a ${Reglas.distancia(ed, k)}`).join('; ')}.` : ' Los apoyos de abajo la cubren.') + `</p>`;
+    st.apoyos.forEach((a, j) => {
+      const key = i + '|' + j, code = a.code.trim().toUpperCase();
+      const fila = r.filas.find(f => f.p.rel !== 'Propio' && f.p.code === code);
+      h += `<div class="apo"><div class="row"><input type="text" list="codes" autocomplete="off" autocapitalize="characters" data-apc="${key}" value="${esc(a.code)}" placeholder="Código, ej. 05-X-49"><button type="button" class="btn sec" data-apdel="${key}">Quitar</button></div>
+        ${askA ? distSel(key, 'apa', a.a, [['', 'Clase A: ¿a 22,7 m o menos?'], ['Sí', 'Clase A: a 22,7 m o menos'], ['No', 'Clase A: a más de 22,7 m']]) : ''}
+        ${askB ? distSel(key, 'apb', a.b, [['', 'Clase B: ¿a qué distancia?'], ...Reglas.B_OPTS.map(o => [o, 'Clase B: ' + o.toLowerCase()])]) : ''}
+        ${askK ? distSel(key, 'apk', a.k, [['', 'Clase K: ¿a 9,15 m o menos de la cocina?'], ['Sí', 'Clase K: a 9,15 m o menos'], ['No', 'Clase K: a más de 9,15 m']]) : ''}
+        <div class="st">${apStatus(a, fila, need)}</div></div>`;
+    });
+    h += `<div class="top" style="margin-top:10px"><button type="button" class="btn sec" data-apadd="${i}">Agregar extintor de apoyo</button></div>
+      ${unc.map(k => `<label class="ck"><input type="checkbox" data-apn="${i}|${k}" ${st.ning[k] ? 'checked' : ''}> Clase ${k}: no hay otro extintor a ${esc(Reglas.distancia(ed, k).replace(/ \(.*\)/, ''))}</label>`).join('')}`;
+  } else if (r.req.some(k => r.ownOnly[k] === 'Pendiente') && r.sinInsp.length)
+    h += `<p class="hint" style="margin-top:8px">Cuando se inspeccione${r.sinInsp.length > 1 ? 'n' : ''} ${esc(r.sinInsp.join(', '))} se sabrá si hace falta un extintor de apoyo.</p>`;
+  return h;
+}
+function paintRecBoxes() {
+  if (!FX()) return;
+  insOverride = view.v === 'form' && draft ? { code: BYID.get(draft.id).code, ins: draft.tipo ? { tipo: draft.tipo, cap: draft.cap || '' } : null } : null;
+  try { app.querySelectorAll('[data-recbox]').forEach(b => { b.innerHTML = recBox(+b.dataset.recbox); }); }
+  finally { insOverride = null; }
+  if (RO()) app.querySelectorAll('[data-recbox] input, [data-recbox] select, [data-recbox] button').forEach(x => x.disabled = true);
+}
+const codesList = () => `<datalist id="codes">${EXT.map(e => `<option value="${esc(e.code)}">`).join('')}</datalist>`;
+const apKey = el => el.split('|').map(Number);
+app.addEventListener('input', ev => {
+  const t = ev.target; if (!t.dataset.apc || RO()) return;
+  const [i, j] = apKey(t.dataset.apc), st = apState(i); st.apoyos[j].code = t.value; st.touched = true;
+});
+app.addEventListener('change', ev => {
+  const t = ev.target, d = t.dataset; if (RO()) return;
+  const k = d.apc || d.apa || d.apb || d.apk || d.apn; if (k == null) return;
+  const [i, j] = d.apn ? [+k.split('|')[0], k.split('|')[1]] : apKey(k), st = apState(i);
+  if (d.apc) st.apoyos[j].code = t.value.trim().toUpperCase();
+  else if (d.apa) st.apoyos[j].a = t.value; else if (d.apb) st.apoyos[j].b = t.value; else if (d.apk) st.apoyos[j].k = t.value;
+  else st.ning[j] = t.checked;
+  st.touched = true; paintRecBoxes();
+});
+app.addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b || RO()) return;
+  if (b.dataset.apadd != null) {
+    const i = +b.dataset.apadd, st = apState(i), ed = FX().edif[i];
+    const r = recOf(i, st.touched ? apFromState(st, ed) : undefined), need = r.req.filter(k => r.ownOnly[k] === 'No');
+    st.apoyos.push({ code: '', a: need.includes('A') || (need.includes('C') && ed.distC !== 'La de clase B') ? 'Sí' : '', b: '', k: need.includes('K') ? 'Sí' : '' });
+    st.touched = true; paintRecBoxes();
+    const ins = app.querySelectorAll(`[data-apc^="${i}|"]`); ins[ins.length - 1]?.focus();
+  } else if (b.dataset.apdel) { const [i, j] = apKey(b.dataset.apdel), st = apState(i); st.apoyos.splice(j, 1); st.touched = true; paintRecBoxes(); }
+});
+async function saveAp(fecha) {
+  const ts = Date.now();
+  for (const [nombre, st] of apd) {
+    if (!st.touched) continue;
+    const ed = FX().edif[st.i];
+    const r = { camp: CAMP.nombre, tipo: 'rec', key: 'ap|' + nombre, ap: apFromState(st, ed), fecha: fecha || today(), ts };
+    rrecs.set(r.key, r);
+    try { await tx('insp', 'readwrite', s => s.put(r, CAMP.nombre + '|rec|' + r.key)); } catch {}
+  }
+}
 
 /* ---------- agrupación ---------- */
 function groups(zone) {
@@ -149,7 +309,7 @@ const counts = list => { const c = { t: list.length, d: 0, b: 0, co: 0, ca: 0 };
   for (const e of list) { const s = estado(recs.get(e.id)); if (s === 'PENDIENTE' || s === 'INCOMPLETO') continue; c.d++; if (s[0] === 'B') c.b++; else if (s.includes('CORR')) c.co++; else c.ca++; } return c; };
 
 /* ---------- vistas ---------- */
-function go(v) { view = v; if (v.v !== 'form') draft = null; if (v.v !== 'rec') rdraft = null; render(); scrollTo(0, 0); snap(); }
+function go(v) { const same = view.v === v.v && view.id === v.id && view.i === v.i; view = v; if (!same) apd = new Map(); if (v.v !== 'form') draft = null; if (v.v !== 'rec') rdraft = null; render(); scrollTo(0, 0); snap(); }
 function crumb(parts) {
   return `<nav class="crumb">${parts.map((p, i) => i < parts.length - 1 ? `<button data-go='${esc(JSON.stringify(p.to))}'>${esc(p.t)}</button><span>›</span>` : `<span>${esc(p.t)}</span>`).join('')}</nav>`;
 }
@@ -163,7 +323,8 @@ function render() {
   if (view.v === 'merge') return vMerge();
   if (view.v === 'setup') return vSetup();
   if (view.v === 'insps') return vInsps();
-  if (view.v === 'rec') return vRec();
+  if (view.v === 'rec') return go({ v: 'edif', z: view.z });
+  if (view.v === 'apo') return vApo();
 }
 function vZonas() {
   const c = counts(EXT);
@@ -172,21 +333,23 @@ function vZonas() {
     <div><b>${c.co}</b><span>Requieren corrección</span></div><div><b>${c.ca}</b><span>Requieren cambio</span></div></div>
     <div class="top"><button class="btn sec" data-go='{"v":"export"}'>Descargar Excel y fotos</button><button class="btn sec" data-go='{"v":"merge"}'>Juntar descargas</button><button class="btn sec" data-go='{"v":"insps"}'>Inspecciones</button></div>
     <h3>Elige la zona</h3>
-    <div class="list">${Object.keys(ZONES).map(Number).map(z => { const l = EXT.filter(e => e.zone === z), k = counts(l);
-      return `<button class="item${k.t && k.d === k.t ? ' done' : ''}" ${l.length || RECL().length ? '' : 'disabled'} data-go='{"v":"edif","z":${z}}'>
-        <span class="n">${pad(z)}</span><span class="t">${esc(ZONES[z])}<small>${l.length ? `${k.d} de ${k.t} inspeccionados` : 'Sin extintores'}${RECL().length ? ' · Recorrido: ' + recStatus(z).t.toLowerCase() : ''}</small>
+    ${FX() ? '' : '<p class="hint">Para que la app califique sola Selección y Recorrido, carga el Excel de Selección y Recorrido en Inspecciones.</p>'}
+    <div class="list">${Object.keys(ZONES).map(Number).map(z => { const l = EXT.filter(e => e.zone === z), k = counts(l), rz = FX() ? zoneRec(z) : null;
+      return `<button class="item${k.t && k.d === k.t ? ' done' : ''}" ${l.length || noOwnOf(z).length ? '' : 'disabled'} data-go='{"v":"edif","z":${z}}'>
+        <span class="n">${pad(z)}</span><span class="t">${esc(ZONES[z])}<small>${l.length ? `${k.d} de ${k.t} inspeccionados` : 'Sin extintores'}${rz ? ` · Recorrido: ${rz.OK} OK, ${rz.Hallazgo} con hallazgo, ${rz.Pendiente} pendientes` : ''}</small>
         ${l.length ? `<span class="bar"><i style="width:${(k.d / k.t * 100).toFixed(0)}%"></i></span>` : ''}</span></button>`; }).join('')}</div>`;
 }
 function vEdif() {
   const z = view.z, gs = groups(z);
   app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(z)} · ${ZONES[z]}` }]) +
-    (RECL().length ? (() => { const st = recStatus(z); return `<button class="item${st.c}" data-go='{"v":"rec","z":${z}}'><span class="chk">${st.c ? '✓' : ''}</span><span class="t"><b>Recorrido de la zona</b><small>Distancias hasta los extintores. Hallazgo general para la zona o puntual por edificación.</small></span><span class="c">${esc(st.t)}</span></button>`; })()
-      : `<p class="hint">Este Excel no tiene la sección Recorrido. Cámbialo por el nuevo en Inspecciones.</p>`) +
-    `<h2>Elige la ${z === 13 ? 'atracción' : 'edificación'}</h2><p class="hint">Solo aparecen las que tienen extintores.</p>
+    `<h2>Elige la ${z === 13 ? 'atracción' : 'edificación'}</h2><p class="hint">Aparecen las que tienen extintores${FX() ? ' y, al final, las que no tienen propio pero deben quedar cubiertas por un extintor cercano' : ''}.</p>
     <div class="list">${gs.map(g => { const k = counts(g.items);
+      const rl = FX() ? [...new Set(g.items.flatMap(e => edsOf(e.code)))].map(i => recLabel(recOf(i))) : [];
       return `<button class="item${k.d === k.t ? ' done' : ''}" data-go='${esc(JSON.stringify({ v: 'ext', z, g: g.key }))}'>
-        <span class="n">${g.bn === 'X' ? 'S/N' : pad(g.bn)}</span><span class="t">${esc(g.name)}<small>${k.d} de ${k.t} inspeccionados</small></span>
-        <span class="chk">${k.d === k.t ? '✓' : ''}</span></button>`; }).join('')}</div>`;
+        <span class="n">${g.bn === 'X' ? 'S/N' : pad(g.bn)}</span><span class="t">${esc(g.name)}<small>${k.d} de ${k.t} inspeccionados</small>${rl.length ? recPill(worst(rl)) : ''}</span>
+        <span class="chk">${k.d === k.t ? '✓' : ''}</span></button>`; }).join('')}</div>` +
+    (noOwnOf(z).length ? `<h3 style="margin-top:20px">Sin extintor propio</h3><p class="hint">Escribe el extintor cercano que las cubre.</p><div class="list">${noOwnOf(z).map(i => { const ed = FX().edif[i], l = recLabel(recOf(i));
+      return `<button class="item${l === 'OK' || l === 'Hallazgo' ? ' done' : ''}" data-go='{"v":"apo","i":${i}}'><span class="n">S/E</span><span class="t">${esc(ed.nombre)}<small>Sin extintor propio · exige ${esc(ed.clases)}</small>${recPill(l)}</span></button>`; }).join('')}</div>` : '');
 }
 function vExt() {
   const z = view.z, g = groups(z).find(g => g.key === view.g);
@@ -203,8 +366,9 @@ function vExt() {
 const SLOTS = ['ID', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'];
 function newDraft(id) {
   const r = recs.get(id);
-  return r ? { id, fecha: today(), v: r.v.map(x => ({ ...x })), vig: { ...r.vig }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha }
-           : { id, fecha: today(), v: VARS.map(() => ({ ok: null, txt: '' })), vig: { date: '', txt: '' }, obs: '', fotos: {}, blobs: {} };
+  if (r && r.tipo === NOEXT) return { id, fecha: today(), v: VARS.map(() => ({ ok: null, txt: '' })), vig: { date: '', txt: '' }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha, tipo: r.tipo, cap: '' };
+  return r ? { id, fecha: today(), v: r.v.map(x => ({ ...x })), vig: { ...r.vig }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha, tipo: r.tipo || '', cap: r.cap || '' }
+           : { id, fecha: today(), v: VARS.map(() => ({ ok: null, txt: '' })), vig: { date: '', txt: '' }, obs: '', fotos: {}, blobs: {}, tipo: '', cap: '' };
 }
 async function srcOf(slot) {
   if (draft.blobs[slot]) return URL.createObjectURL(draft.blobs[slot]);
@@ -218,22 +382,30 @@ function vForm() {
   const e = BYID.get(view.id); if (!e) return go({ v: 'zonas' });
   if (!draft || draft.id !== e.id) draft = newDraft(e.id);
   const g = groups(e.zone).find(g => g.items.some(x => x.id === e.id));
+  const fx = FX(), u = fx && fx.ubic[e.code], auto = !!u;
+  const opt = (list, val, ph) => `<option value="">${ph}</option>` + list.map(x => `<option ${x === val ? 'selected' : ''}>${esc(x)}</option>`).join('');
   app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(e.zone)}`, to: { v: 'edif', z: e.zone } }, { t: g.name, to: { v: 'ext', z: e.zone, g: g.key } }, { t: e.code }]) +
     `<h2>Extintor ${esc(e.code)}</h2><p class="hint">${esc(e.area)}${draft.prev ? ` · ya inspeccionado el ${fmt(draft.prev)}; al terminar se reemplaza.` : ''}</p>
-    <section class="box"><h3>Foto de identificación</h3><p class="hint">Una foto del extintor completo con su etiqueta.</p>${photoUI('ID', 'de identificación')}</section>
-    ${VARS.map((n, i) => `<section class="box" id="var${i}"><h3>${i + 1}. ${n}</h3><p class="hint">${HINTS[i]}</p>
+    <section class="box"><h3>Foto de identificación</h3><p class="hint" id="idhint">Una foto del extintor completo con su etiqueta.</p>${photoUI('ID', 'de identificación')}</section>
+    ${auto ? `<section class="box"><h3>Tipo y capacidad</h3><p class="hint">Como aparecen en la etiqueta. Si en el lugar no hay extintor, elige «${NOEXT}».${u.req ? ' Aquí se requiere: ' + esc(u.req) + '.' : ''}</p>
+      <select id="tipo">${opt(fx.tipos, draft.tipo, 'Tipo instalado: elige')}</select>
+      <select id="cap">${opt(fx.caps.map(c => c.n), draft.cap, 'Capacidad (clasificación de la etiqueta): elige')}</select></section>` : ''}
+    ${VARS.map((n, i) => auto && i === 2 ? `<section class="box" id="var2"><h3>3. Selección</h3><p class="hint">Se califica sola con el tipo y la capacidad${u.req ? ', frente a lo que se requiere: ' + esc(u.req) : ''}.</p>
+      <div id="selres" class="res"></div><div data-hz="2" hidden><p class="hint" style="margin-top:8px">Foto del hallazgo (opcional).</p>${photoUI('V3', 'del hallazgo')}</div></section>`
+      : `<section class="box" id="var${i}"><h3>${i + 1}. ${n}</h3><p class="hint">${HINTS[i]}</p>
       <div class="seg"><button type="button" class="okb" data-ok="${i}">OK</button><button type="button" class="hb" data-hall="${i}">Hallazgo</button></div>
       <div data-hz="${i}" hidden><textarea id="t${i}" maxlength="250" placeholder="Describe el hallazgo">${esc(draft.v[i].txt)}</textarea>${photoUI('V' + (i + 1), 'del hallazgo')}</div></section>`).join('')}
-    <section class="box"><h3>6. Vigencia</h3><p class="hint">Fecha de mantenimiento que indica la etiqueta. Si no hay etiqueta o no se puede leer, marca Hallazgo.</p>
+    <section class="box" id="vigbox"><h3>6. Vigencia</h3><p class="hint">Fecha de mantenimiento que indica la etiqueta. Si no hay etiqueta o no se puede leer, marca Hallazgo.</p>
       <div class="seg"><button type="button" class="okb" data-vm="fecha">Fecha</button><button type="button" class="hb" data-vm="hall">Hallazgo</button></div>
       <div data-vz="fecha"><input type="date" id="vdate" value="${esc(draft.vig.date || '')}"></div>
       <div data-vz="hall" hidden><textarea id="vtxt" maxlength="250" placeholder="Ej.: sin etiqueta de mantenimiento">${esc(draft.vig.txt || '')}</textarea></div>
       <p class="hint" id="vnote"></p><div id="v6ph">${photoUI('V6', 'de la vigencia')}</div></section>
+    ${auto ? edsOf(e.code).map(i => `<section class="box"><h3>7. Recorrido · ${esc(fx.edif[i].nombre)}</h3><p class="hint">Exige ${esc(fx.edif[i].clases)}. Se calcula con el tipo de cada extintor; no se llena.</p><div data-recbox="${i}"></div></section>`).join('') + codesList() : ''}
     <section class="box"><h3>Fecha de inspección y observaciones</h3><input type="date" id="fecha" value="${esc(draft.fecha)}"><textarea id="obs" placeholder="Observaciones (opcional)">${esc(draft.obs)}</textarea></section>`;
   draft.vmode = draft.vmode || (draft.vig.txt ? 'hall' : 'fecha');
   SLOTS.forEach(paintPhoto);
-  syncForm();
-  if (RO()) { app.querySelectorAll('section input, section textarea, section button').forEach(x => x.disabled = true); app.querySelectorAll('.ph label').forEach(x => x.hidden = true); return; }
+  syncForm(); paintRecBoxes();
+  if (RO()) { app.querySelectorAll('section input, section textarea, section button, section select').forEach(x => x.disabled = true); app.querySelectorAll('.ph label').forEach(x => x.hidden = true); return; }
   $('foot').hidden = false; $('fbtn').textContent = 'Terminar';
 }
 async function paintPhoto(slot) {
@@ -244,7 +416,19 @@ async function paintPhoto(slot) {
 }
 function syncForm() {
   if (view.v !== 'form' || !draft) return;
+  const e = BYID.get(draft.id), auto = !!(FX() && FX().ubic[e.code]), noext = auto && draft.tipo === NOEXT;
+  if (auto) {
+    const sel = selOf(e.code, draft.tipo, draft.cap);
+    draft.v[2] = { ...selV(sel) };
+    const box = $('selres');
+    box.className = 'res r-' + (sel.res === 'Hallazgo' ? 'HALL' : sel.res === 'Pendiente' ? 'PEND' : 'OK');
+    box.innerHTML = draft.tipo || FX().ubic[e.code].fijo ? `<b>${esc(sel.res)}</b>${sel.txt ? '<br>' + esc(sel.txt) : ''}${sel.falta ? '<br>' + esc(sel.falta) : ''}` : 'Elige el tipo y la capacidad.';
+    document.querySelector('[data-hz="2"]').hidden = draft.v[2].ok !== false || noext;
+    [0, 1, 3, 4].forEach(i => { $('var' + i).hidden = noext; }); $('vigbox').hidden = noext; $('cap').hidden = noext;
+    $('idhint').textContent = noext ? 'Una foto del lugar donde debería estar el extintor.' : 'Una foto del extintor completo con su etiqueta.';
+  }
   draft.v.forEach((x, i) => {
+    if (auto && i === 2) return;
     document.querySelector(`[data-ok="${i}"]`).classList.toggle('on', x.ok === true);
     document.querySelector(`[data-hall="${i}"]`).classList.toggle('on', x.ok === false);
     document.querySelector(`[data-hz="${i}"]`).hidden = x.ok !== false;
@@ -260,17 +444,24 @@ function syncForm() {
   $('vnote').textContent = note;
   $('v6ph').hidden = !(hall || (d && d <= addDays(f, 30)));
   const miss = [];
-  if (!hasFoto('ID')) miss.push('foto de identificación');
-  draft.v.forEach((x, i) => { if (x.ok == null) miss.push(`variable ${i + 1}`); else if (x.ok === false && !x.txt.trim()) miss.push(`descripción ${i + 1}`); });
-  if (hall ? !draft.vig.txt.trim() : !d) miss.push('vigencia');
+  if (!hasFoto('ID')) miss.push(noext ? 'foto del lugar' : 'foto de identificación');
+  if (auto && !draft.tipo) miss.push('tipo');
+  if (auto && draft.tipo && !noext && !draft.cap) miss.push('capacidad');
+  if (!noext) {
+    draft.v.forEach((x, i) => { if (auto && i === 2) return; if (x.ok == null) miss.push(`variable ${i + 1}`); else if (x.ok === false && !x.txt.trim()) miss.push(`descripción ${i + 1}`); });
+    if (hall ? !draft.vig.txt.trim() : !d) miss.push('vigencia');
+  }
   const r = preview();
   $('fmsg').innerHTML = miss.length ? 'Falta: ' + esc(miss.join(', ')) : 'Resultado: ' + pill(estado(r));
   $('fbtn').disabled = miss.length > 0;
 }
 function preview() {
-  const hall = draft.vmode === 'hall';
-  return { fecha: draft.fecha || today(), v: draft.v.map(x => ({ ok: x.ok, txt: x.ok === false ? x.txt.trim() : '' })),
-    vig: hall ? { txt: draft.vig.txt.trim(), date: '' } : { date: draft.vig.date, txt: '' } };
+  const hall = draft.vmode === 'hall', e = BYID.get(draft.id), auto = !!(FX() && FX().ubic[e.code]);
+  const t = auto ? { tipo: draft.tipo || '', cap: draft.tipo === NOEXT ? '' : draft.cap || '' } : {};
+  if (auto && draft.tipo === NOEXT)
+    return { id: draft.id, fecha: draft.fecha || today(), v: VARS.map(() => ({ ok: false, txt: NOEXT_TXT })), vig: { txt: NOEXT_TXT, date: '' }, ...t };
+  return { id: draft.id, fecha: draft.fecha || today(), v: draft.v.map(x => ({ ok: x.ok, txt: x.ok === false ? x.txt.trim() : '' })),
+    vig: hall ? { txt: draft.vig.txt.trim(), date: '' } : { date: draft.vig.date, txt: '' }, ...t };
 }
 async function compress(file) {
   const url = URL.createObjectURL(file);
@@ -289,7 +480,9 @@ async function finish() {
   for (const [slot, blob] of Object.entries(draft.blobs)) { const k = `${CAMP.nombre}_${e.id}_${slot}_${ts}`; await putFoto(k, blob); fotos[slot] = { k, a: null }; }
   p.v.forEach((x, i) => { if (x.ok) delete fotos['V' + (i + 1)]; });
   if (!p.vig.txt && !(p.vig.date && p.vig.date <= addDays(p.fecha, 30))) delete fotos.V6;
-  await saveRec({ camp: CAMP.nombre, id: e.id, ...p, obs: draft.obs.trim(), fotos, ts });
+  if (p.tipo === NOEXT) for (const s of ['V1', 'V2', 'V3', 'V4', 'V5', 'V6']) delete fotos[s];
+  await saveRec({ camp: CAMP.nombre, ...p, id: e.id, obs: draft.obs.trim(), fotos, ts });
+  if (FX()) await saveAp(p.fecha);
   draft = null;
   const g = groups(e.zone).find(g => g.items.some(x => x.id === e.id));
   go(g.items.every(x => isDone(x.id)) ? { v: 'edif', z: e.zone } : { v: 'ext', z: e.zone, g: g.key });
@@ -313,6 +506,7 @@ app.addEventListener('input', ev => {
   else if (t.id === 'vtxt') draft.vig.txt = t.value;
   else if (t.id === 'fecha') draft.fecha = t.value;
   else if (t.id === 'obs') draft.obs = t.value;
+  else if (t.id === 'tipo' || t.id === 'cap') { draft[t.id] = t.value; syncForm(); paintRecBoxes(); return; }
   else return;
   syncForm(); snap();
 });
@@ -323,7 +517,19 @@ app.addEventListener('change', async ev => {
   try { draft.blobs[slot] = await compress(t.files[0]); st.textContent = ''; } catch { st.textContent = 'No se pudo leer la foto. Intenta de nuevo.'; }
   t.value = ''; paintPhoto(slot); syncForm();
 });
-$('fbtn').addEventListener('click', () => { if ($('fbtn').disabled) return; if (view.v === 'form') finish(); else if (view.v === 'rec') finishRec(); });
+$('fbtn').addEventListener('click', () => { if ($('fbtn').disabled) return; if (view.v === 'form') finish(); else if (view.v === 'apo') finishApo(); });
+function vApo() {
+  const fx = FX(), i = view.i, ed = fx && fx.edif[i];
+  if (!ed) return go({ v: 'zonas' });
+  const z = edZone(ed);
+  app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(z)}`, to: { v: 'edif', z } }, { t: ed.nombre }]) +
+    `<h2>${esc(ed.nombre)}</h2><p class="hint">Sin extintor propio. Exige ${esc(ed.clases)}. Escribe el código del extintor o los extintores cercanos que la cubren; la app revisa con la inspección actual si su tipo cubre el riesgo.</p>
+    <section class="box"><h3>7. Recorrido</h3><div data-recbox="${i}"></div></section>${codesList()}`;
+  paintRecBoxes();
+  if (RO()) return;
+  $('foot').hidden = false; $('fbtn').textContent = 'Terminar'; $('fbtn').disabled = false; $('fmsg').textContent = 'Guarda los apoyos de esta edificación.';
+}
+async function finishApo() { const z = edZone(FX().edif[view.i]); await saveAp(today()); go({ v: 'edif', z }); }
 
 /* ---------- configuración y archivos ---------- */
 const cfgGet = k => tx('cfg', 'readonly', s => s.get(k)).catch(() => null);
@@ -341,7 +547,7 @@ async function saveFile(blob, name) {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   return 'Descargado en la carpeta de descargas.';
 }
-function setList(d) { ZONES = d.zones; EXT = d.ext; BYID.clear(); EXT.forEach(e => BYID.set(e.id, e)); }
+function setList(d) { ZONES = d.zones; EXT = d.ext; BYID.clear(); BYCODE.clear(); EXT.forEach(e => { BYID.set(e.id, e); BYCODE.set(e.code, e); }); }
 function setSync() { $('sync').textContent = 'Solo en este equipo'; }
 
 const pendingExport = () => [...recs.values(), ...rrecs.values()].some(r => r.ts > (CAMP?.exportTs || 0));
@@ -363,7 +569,11 @@ async function vSetup(list) {
     (CAMP && CAMP.nombre === CUR ? `<h2 style="margin-top:20px">Cambiar el Excel de la inspección ${esc(CUR)}</h2>
     <section class="box"><p class="hint">Úsalo cuando haya una versión nueva de la herramienta (por ejemplo, con más extintores o con la sección Recorrido). Lo ya inspeccionado se conserva: cada extintor se cruza por su ID.</p>
       <p class="hint">Excel actual: ${esc(CAMP.base.name)} · ${EXT.length} extintores${RECL().length ? ' · con Recorrido' : ' · sin Recorrido'}</p>
-      <input type="file" id="xl2" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p id="smsg2" class="hint"></p></section>` : '') +
+      <input type="file" id="xl2" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p id="smsg2" class="hint"></p></section>
+    <h2 style="margin-top:20px">Datos de Selección y Recorrido</h2>
+    <section class="box"><p class="hint">Excel con lo que se requiere en cada ubicación y edificación, las reglas de la NFPA 10 y los apoyos con su distancia ya confirmada. Con él la app califica sola la Selección de cada extintor y el Recorrido de cada edificación. Queda solo en este equipo. Si los extintores ya inspeccionados no tienen tipo, se toma el de la hoja Inspección de ese Excel.</p>
+      <p class="hint">${FX() ? `Cargado: ${esc(FX().file || '')} (${esc(fmt(FX().fecha))}) · ${Object.keys(FX().ubic).length} ubicaciones · ${FX().edif.length} edificaciones` : 'Sin cargar.'}</p>
+      <input type="file" id="xr" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p id="smsg3" class="hint"></p></section>` : '') +
     `<h2 style="margin-top:20px">${names.length ? 'Nueva inspección' : 'Primer uso: nueva inspección'}</h2>
     <section class="box"><p class="hint">Todas las personas que participan deben usar el mismo nombre; solo se juntan descargas con el mismo nombre. Al empezar una nueva, la anterior queda cerrada para consulta y todos los extintores arrancan como pendientes.</p>
       <input type="text" id="cname" value="${def}" maxlength="40" placeholder="Ej.: 2026-12">
@@ -387,6 +597,24 @@ async function vSetup(list) {
       ev.target.value = '';
     } catch (e) { m.textContent = 'No se pudo leer: ' + (e.message || e); }
   };
+  if ($('xr')) $('xr').onchange = async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    const m = $('smsg3'); m.textContent = 'Leyendo el Excel…';
+    try {
+      const fx = await Reglas.readReglas(await f.arrayBuffer(), LIB);
+      fx.file = f.name; fx.fecha = today();
+      const fuera = EXT.filter(e => !fx.ubic[e.code]).length;
+      CAMP.reglas = fx; EDIDX = null; await cfgSet('camp:' + CAMP.nombre, CAMP);
+      let n = 0;
+      for (const r of [...recs.values()]) {
+        const e = BYID.get(r.id), u = e && fx.ubic[e.code];
+        if (r.tipo || !u || !u.tipo0 || !fx.tipos.includes(u.tipo0) || estado(r) === 'INCOMPLETO') continue;
+        await saveRec({ ...r, tipo: u.tipo0, cap: fx.caps.some(c => c.n === u.cap0) ? u.cap0 : '', tipoDe: 'excel' }); n++;
+      }
+      m.textContent = `Listo: ${Object.keys(fx.ubic).length} ubicaciones y ${fx.edif.length} edificaciones.` + (n ? ` Se tomó el tipo de ${n} extintores ya inspeccionados.` : '') + (fuera ? ` ${fuera} extintores de la lista no están en este Excel: su Selección queda como antes.` : '');
+      ev.target.value = '';
+    } catch (e) { m.textContent = 'No se pudo leer: ' + (e.message || e); }
+  };
   $('xl').onchange = async ev => {
     const f = ev.target.files[0]; if (!f) return;
     const m = $('smsg'), nombre = $('cname').value.trim().replace(/[\\/:*?"<>|]/g, '-');
@@ -398,8 +626,12 @@ async function vSetup(list) {
       const list = await XlsxFill.readList(raw.slice(0), LIB);
       const { zip } = await XlsxFill.fillWorkbook(raw, [], LIB, { clearAll: true });
       const data = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
-      const camp = { nombre, inicio: today(), base: { name: f.name, date: today(), data }, list, exportTs: 0 };
+      const camp = { nombre, inicio: today(), base: { name: f.name, date: today(), data }, list, exportTs: 0, reglas: (CAMP && CAMP.reglas) || null };
       await cfgSet('camp:' + nombre, camp); await cfgSet('camps', [...names, nombre]); await cfgSet('actual', nombre);
+      // los apoyos con su distancia confirmada pasan a la nueva inspección; si cubren o no se vuelve a calcular con los tipos nuevos
+      for (const r of [...rrecs.values()].filter(r => r.key.startsWith('ap|'))) {
+        const n = { ...r, camp: nombre }; try { await tx('insp', 'readwrite', st => st.put(n, nombre + '|rec|' + n.key)); } catch {}
+      }
       CUR = nombre; await loadCamp(nombre);
       m.textContent = `Listo: inspección ${nombre} con ${list.ext.length} extintores.`;
       setTimeout(() => go({ v: 'zonas' }), 1000);
@@ -407,97 +639,7 @@ async function vSetup(list) {
   };
 }
 
-/* ---------- recorrido (hallazgos generales) ---------- */
-function recStatus(z) {
-  const zr = rrecs.get(pad(z)); const hall = RECL().filter(e => e.zone === z && rrecs.get(e.key) && rrecs.get(e.key).ok === false).length;
-  if (!zr) return { t: hall ? `${hall} hallazgo${hall > 1 ? 's' : ''}, falta la zona` : 'Pendiente', c: '' };
-  return { t: hall ? `${hall} hallazgo${hall > 1 ? 's' : ''}` : 'OK', c: ' done' };
-}
-const recPhotoUI = i => `<div class="ph" id="rph-${i}"><img hidden alt="Foto del hallazgo"><label>Tomar foto<input type="file" accept="image/*" data-rslot="${i}"></label><span class="hint" data-st></span></div>`;
-function vRec() {
-  const z = view.z, els = RECL().filter(e => e.zone === z);
-  if (!els.length) return go({ v: 'edif', z });
-  if (!rdraft || rdraft.z !== z) rdraft = { z, fecha: today(), items: els.map(e => { const r = rrecs.get(e.key);
-    return { e, ok: r ? r.ok : null, txt: r ? r.txt || '' : '', fotos: r ? { ...r.fotos } : {}, blob: null, had: !!r }; }) };
-  const ro = RO();
-  app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(z)}`, to: { v: 'edif', z } }, { t: 'Recorrido' }]) +
-    `<h2>Recorrido · Zona ${pad(z)}</h2><p class="hint">Distancia de recorrido hasta un extintor: Clase A máx. 22,7 m · Clase B 9,15 a 15,25 m · Clase C según el riesgo A o B · Clase K máx. 9,15 m en cocinas.</p>` +
-    rdraft.items.map((it, i) => i === 0
-      ? `<section class="box"><h3>${esc(it.e.code)} · Toda la zona</h3><p class="hint">Hallazgo general para la zona ${esc(ZONES[z] || '')}.</p>
-          <div class="seg"><button type="button" class="okb" data-rok="0">OK</button><button type="button" class="hb" data-rh="0">Hallazgo</button></div>
-          <div data-rz="0" hidden><textarea id="rt0" maxlength="250" placeholder="Describe el hallazgo general">${esc(it.txt)}</textarea>${recPhotoUI(0)}</div></section>
-          ${rdraft.items.length > 1 ? '<h3 style="margin-top:18px">Observación puntual por edificación (opcional)</h3>' : ''}`
-      : `<section class="box"><h3>${esc(it.e.code)} · ${esc(it.e.name)}</h3>
-          <div data-radd="${i}"><button type="button" class="btn sec" data-rh="${i}">Agregar hallazgo</button></div>
-          <div data-rz="${i}" hidden><textarea id="rt${i}" maxlength="250" placeholder="Describe el hallazgo en esta edificación">${esc(it.txt)}</textarea>${recPhotoUI(i)}
-          <button type="button" class="btn sec" style="margin-top:8px" data-rdel="${i}">Quitar hallazgo</button></div></section>`).join('') +
-    `<section class="box"><h3>Fecha del recorrido</h3><input type="date" id="rfecha" value="${esc(rdraft.fecha)}"></section>`;
-  rdraft.items.forEach((_, i) => paintRecPhoto(i));
-  syncRec();
-  if (ro) { app.querySelectorAll('section input, section textarea, section button').forEach(x => x.disabled = true); app.querySelectorAll('.ph label').forEach(x => x.hidden = true); return; }
-  $('foot').hidden = false; $('fbtn').textContent = 'Terminar';
-}
-async function paintRecPhoto(i) {
-  const box = $('rph-' + i); if (!box) return;
-  const it = rdraft.items[i], img = box.querySelector('img');
-  let u = null;
-  if (it.blob) u = URL.createObjectURL(it.blob);
-  else if (it.fotos.F && it.fotos.F.k) { const b = await getFoto(it.fotos.F.k); if (b) u = URL.createObjectURL(b); }
-  if (u) { img.src = u; img.hidden = false; }
-  box.querySelector('label').firstChild.textContent = u ? 'Cambiar foto' : 'Tomar foto';
-}
-function syncRec() {
-  if (view.v !== 'rec' || !rdraft) return;
-  rdraft.items.forEach((it, i) => {
-    if (i === 0) {
-      document.querySelector('[data-rok="0"]').classList.toggle('on', it.ok === true);
-      document.querySelector('[data-rh="0"]').classList.toggle('on', it.ok === false);
-    } else document.querySelector(`[data-radd="${i}"]`).hidden = it.ok === false;
-    document.querySelector(`[data-rz="${i}"]`).hidden = it.ok !== false;
-  });
-  const miss = [];
-  if (rdraft.items[0].ok == null) miss.push('resultado de toda la zona');
-  rdraft.items.forEach(it => { if (it.ok === false && !it.txt.trim()) miss.push('descripción ' + it.e.code); });
-  if (!rdraft.fecha) miss.push('fecha');
-  const n = rdraft.items.filter(it => it.ok === false).length;
-  $('fmsg').textContent = miss.length ? 'Falta: ' + miss.join(', ') : n ? `${n} hallazgo${n > 1 ? 's' : ''} de recorrido` : 'Recorrido OK';
-  $('fbtn').disabled = miss.length > 0;
-}
-async function finishRec() {
-  const ts = Date.now(), z = rdraft.z;
-  for (const it of rdraft.items) {
-    const id = CAMP.nombre + '|rec|' + it.e.key;
-    if (it.ok == null) { if (it.had) { rrecs.delete(it.e.key); try { await tx('insp', 'readwrite', s => s.delete(id)); } catch {} } continue; }
-    const fotos = it.ok === false ? { ...it.fotos } : {};
-    if (it.ok === false && it.blob) { const k = `${CAMP.nombre}_rec_${it.e.key}_${ts}`; await putFoto(k, it.blob); fotos.F = { k }; }
-    const r = { camp: CAMP.nombre, tipo: 'rec', key: it.e.key, zone: z, fecha: rdraft.fecha, ok: it.ok, txt: it.ok === false ? it.txt.trim() : '', fotos, ts };
-    rrecs.set(r.key, r);
-    try { await tx('insp', 'readwrite', s => s.put(r, id)); } catch {}
-  }
-  rdraft = null; go({ v: 'edif', z });
-}
-app.addEventListener('click', ev => {
-  const b = ev.target.closest('button'); if (!b || !rdraft || view.v !== 'rec') return;
-  if (b.dataset.rok != null) rdraft.items[+b.dataset.rok].ok = true;
-  else if (b.dataset.rh != null) { const i = +b.dataset.rh; rdraft.items[i].ok = false; setTimeout(() => $('rt' + i)?.focus(), 0); }
-  else if (b.dataset.rdel != null) { const it = rdraft.items[+b.dataset.rdel]; it.ok = null; it.blob = null; }
-  else return;
-  syncRec();
-});
-app.addEventListener('input', ev => {
-  const t = ev.target; if (!rdraft || view.v !== 'rec') return;
-  if (/^rt\d+$/.test(t.id)) rdraft.items[+t.id.slice(2)].txt = t.value;
-  else if (t.id === 'rfecha') rdraft.fecha = t.value;
-  else return;
-  syncRec();
-});
-app.addEventListener('change', async ev => {
-  const t = ev.target; if (t.dataset.rslot == null || !t.files[0] || !rdraft) return;
-  const i = +t.dataset.rslot, st = $('rph-' + i).querySelector('[data-st]');
-  st.textContent = 'Procesando foto…';
-  try { rdraft.items[i].blob = await compress(t.files[0]); st.textContent = ''; } catch { st.textContent = 'No se pudo leer la foto. Intenta de nuevo.'; }
-  t.value = ''; paintRecPhoto(i);
-});
+/* ---------- recorrido manual de versiones anteriores (solo para exportar lo ya guardado) ---------- */
 const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
 function localRecItems() {
   const els = new Map(RECL().map(e => [e.key, e]));
@@ -512,23 +654,74 @@ const recPaths = (r, code, zone) => {
   for (const s of Object.keys(r.fotos || {})) p[s] = `${dir}${code}_${s}.jpg`;
   return p;
 };
-const toFill = x => ({ id: x.id, fecha: x.fecha, obs: x.obs, fotoId: x.paths.ID || null,
-  v: x.v.map((y, i) => ({ ok: y.ok, txt: y.txt, foto: y.ok ? null : x.paths['V' + (i + 1)] || null })),
+const toFill = x => ({ id: x.id, fecha: x.fecha, obs: x.obs, fotoId: x.paths.ID || null, tipo: x.tipo || '', cap: x.cap || '',
+  v: effV(x).map((y, i) => ({ ok: y.ok, txt: y.txt, foto: y.ok ? null : x.paths['V' + (i + 1)] || null })),
   vig: { date: x.vig.date || null, txt: x.vig.txt || null, foto: x.paths.V6 || null } });
 const doneRecs = () => [...recs.values()].filter(r => BYID.has(r.id) && estado(r) !== 'INCOMPLETO');
 function localItems() {
   return doneRecs().map(r => { const e = BYID.get(r.id); const paths = recPaths(r, e.code, e.zone);
-    return { id: r.id, code: e.code, fecha: r.fecha, ts: r.ts, v: r.v, vig: r.vig, obs: r.obs || '', paths,
+    return { id: r.id, code: e.code, fecha: r.fecha, ts: r.ts, v: r.v, vig: r.vig, obs: r.obs || '', paths, tipo: r.tipo || '', cap: r.cap || '',
       get: s => getFoto(r.fotos[s].k) }; });
 }
-async function build(items, base, withFotos, msg, ritems = []) {
+const localApItems = () => [...rrecs.values()].filter(r => r.key.startsWith('ap|')).map(r => ({ key: r.key, nombre: r.key.slice(3), ap: r.ap, fecha: r.fecha, ts: r.ts }));
+// Cruza cada edificación del Excel de Selección y Recorrido con su fila de la tabla Recorrido de REGISTRO
+function mapRec(fx, list) {
+  const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+  const near = (a, b) => { a = norm(a); b = norm(b); return a === b || a.startsWith(b) || b.startsWith(a); };
+  const byCode = new Map(list.ext.map(e => [e.code, e])), rows = (list.rec || []).filter(r => r.bn !== '' && r.bn != null), out = {};
+  for (const ed of fx.edif) {
+    let m = null;
+    for (const p of fx.pares.filter(p => p.e === ed.nombre && p.rel === 'Propio')) {
+      const e = byCode.get(p.code); if (!e) continue;
+      const c = rows.filter(r => r.code === pad(e.zone) + '-' + (e.bn === 'X' ? 'X' : pad(e.bn)));
+      m = c.length === 1 ? c[0] : c.find(r => near(r.name, e.area)) || c.find(r => near(r.name, ed.nombre));
+      if (m) break;
+    }
+    if (!m) { const c = rows.filter(r => r.code === ed.code); m = c.length === 1 ? c[0] : c.find(r => near(r.name, ed.nombre)); }
+    if (m) out[ed.nombre] = m.key;
+  }
+  return out;
+}
+// Selección y Recorrido calculados con los registros que se van a escribir (propios o juntados de varios equipos)
+function calcular(items, aitems) {
+  const fx = FX(), ins = new Map(), fecha = new Map();
+  for (const x of items) { const e = BYID.get(x.id); if (!e) continue; fecha.set(e.code, x.fecha); if (x.tipo) ins.set(e.code, { tipo: x.tipo, cap: x.cap || '' }); }
+  const aps = new Map(aitems.map(a => [a.nombre, a.ap]));
+  const insF = c => ins.get(c) || null;
+  const res = fx.edif.map(ed => ({ ed, r: Reglas.recorrido(fx, ed, insF, aps.get(ed.nombre) || null) }));
+  const fOf = codes => codes.map(c => fecha.get(c)).filter(Boolean).sort().pop() || null;
+  const mp = mapRec(fx, CAMP.list), recorrido = [];
+  for (const { ed, r } of res) if (mp[ed.nombre])
+    recorrido.push({ key: mp[ed.nombre], fecha: fOf([...r.propios, ...r.apoyos.map(a => a.code)]), ok: r.res === 'OK', txt: r.res === 'OK' ? '' : r.res === 'Hallazgo' ? r.txt : 'Pendiente: ' + r.falta, foto: null });
+  for (const zr of (CAMP.list.rec || []).filter(x => x.bn === '' || x.bn == null)) {
+    const zs = res.filter(x => edZone(x.ed) === zr.zone); if (!zs.length) continue;
+    const h = zs.filter(x => x.r.res === 'Hallazgo').length, p = zs.filter(x => x.r.res === 'Pendiente').length;
+    recorrido.push({ key: zr.key, fecha: fOf(zs.flatMap(x => x.r.propios)), ok: !h && !p, foto: null,
+      txt: h || p ? `${h} edificaciones con hallazgo y ${p} pendientes de ${zs.length}. Ver la hoja Detalle Recorrido.` : '' });
+  }
+  const sel = EXT.map(e => { const x = items.find(y => y.id === e.id), u = fx.ubic[e.code] || {};
+    const s = Reglas.seleccion(fx, e.code, x && x.tipo ? { tipo: x.tipo, cap: x.cap || '' } : null);
+    return [pad(e.zone), e.code, e.area, u.req || '', x ? x.tipo || '' : '', x ? x.cap || '' : '', x ? x.fecha : '', fx.ubic[e.code] ? s.res : '', s.txt, x ? s.falta : 'Falta inspeccionar.'];
+  });
+  const dist = a => [a.a && 'A: ' + (a.a === 'Sí' ? '22,7 m o menos' : a.a === 'No' ? 'más de 22,7 m' : a.a), a.b && 'B: ' + a.b.toLowerCase(), a.k && 'K: ' + (a.k === 'Sí' ? '9,15 m o menos' : a.k === 'No' ? 'más de 9,15 m' : a.k)].filter(Boolean).join(', ');
+  const det = res.map(({ ed, r }) => [ed.code.slice(0, 2), ed.code, ed.nombre, ed.clases, ...Reglas.CLS.map(k => r.cls[k] || 'No exige'), r.res, r.res === 'Hallazgo' ? r.txt : '', r.res === 'OK' ? '' : r.falta,
+    r.propios.join(', ') || 'No tiene', r.apoyos.filter((a, i, l) => l.findIndex(b => b.code === a.code) === i).map(a => a.code + (dist(a) ? ' (' + dist(a) + ')' : '')).join('; ')]);
+  const cnt = (l, i) => l.reduce((o, r) => (o[r[i]] = (o[r[i]] || 0) + 1, o), {});
+  return { recorrido, tipos: true, cs: cnt(sel, 7), cr: cnt(det, 8), sheets: [
+    { name: 'Detalle Selección', title: 'SELECCIÓN POR UBICACIÓN (calculada por la app)', note: 'Tipo instalado y capacidad de la inspección, frente a lo que se requiere en cada ubicación. No se llena: cambia al volver a descargar.',
+      header: ['Zona', 'Código', 'Ubicación', 'Tipo requerido', 'Tipo instalado', 'Capacidad en la etiqueta', 'Fecha de inspección', 'Selección', 'Hallazgo', 'Dato que falta'], rows: sel, widths: [7, 12, 34, 34, 26, 18, 12, 12, 50, 40] },
+    { name: 'Detalle Recorrido', title: 'RECORRIDO POR EDIFICACIÓN (calculado por la app)', note: 'Distancia hasta un extintor que cubra cada clase que exige la edificación, con los propios y los de apoyo. «Falta vecino»: falta indicar si hay un extintor de apoyo.',
+      header: ['Zona', 'Código', 'Edificación', 'Clases que exige', 'Clase A', 'Clase B', 'Clase C', 'Clase K', 'Recorrido', 'Hallazgo', 'Dato que falta', 'Extintores propios', 'Apoyos y distancia confirmada'], rows: det, widths: [7, 9, 34, 12, 12, 12, 12, 12, 12, 60, 50, 24, 40] }] };
+}
+async function build(items, base, withFotos, msg, ritems = [], aitems = []) {
+  const calc = FX() ? calcular(items, aitems) : null;
   const { zip: xz, missing, skipped, recMissing, recRows } = await XlsxFill.fillWorkbook(base, items.map(toFill), LIB,
-    { recorrido: ritems.map(x => ({ key: x.key, fecha: x.fecha, ok: x.ok, txt: x.txt, foto: x.paths.F || null })) });
+    calc ? calc : { recorrido: ritems.map(x => ({ key: x.key, fecha: x.fecha, ok: x.ok, txt: x.txt, foto: x.paths.F || null })) });
   const xlsx = await xz.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   const z = new JSZip(), root = `Inspeccion ${CAMP.nombre}/`;
   z.file(root + `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx`, xlsx);
   z.file(root + 'datos.json', JSON.stringify({ app: 'inspeccion-extintores', version: 1, inspeccion: CAMP.nombre, exportado: new Date().toISOString(),
-    registros: items.map(({ get, ...x }) => x), recorrido: ritems.map(({ get, ...x }) => x) }, null, 1));
+    registros: items.map(({ get, ...x }) => x), recorrido: ritems.map(({ get, ...x }) => x), apoyos: aitems }, null, 1));
   let ok = 0, fail = 0;
   if (withFotos) {
     const all = [...items, ...ritems].flatMap(x => Object.entries(x.paths).map(([s, p]) => ({ x, s, p })));
@@ -540,7 +733,7 @@ async function build(items, base, withFotos, msg, ritems = []) {
   }
   msg.textContent = 'Comprimiendo…';
   const data = await z.generateAsync({ type: 'blob' }, m => { msg.textContent = `Comprimiendo… ${m.percent.toFixed(0)} %`; });
-  return { data, xlsx, ok, fail, missing, skipped, recLost: ritems.length && !recRows ? ritems.length : recMissing.length };
+  return { data, xlsx, ok, fail, missing, skipped, calc, recLost: calc ? 0 : ritems.length && !recRows ? ritems.length : recMissing.length };
 }
 function vExport() {
   const done = doneRecs(), nf = done.reduce((n, r) => n + Object.keys(r.fotos || {}).length, 0);
@@ -559,15 +752,16 @@ async function exportar(asZip) {
   btns.forEach(b => b.disabled = true);
   try {
     msg.textContent = 'Preparando el Excel…';
-    const items = localItems(), ritems = localRecItems();
-    const r = await build(items, CAMP.base.data.slice(0), asZip && $('wf').checked, msg, ritems);
+    const items = localItems(), ritems = localRecItems(), aitems = localApItems();
+    const r = await build(items, CAMP.base.data.slice(0), asZip && $('wf').checked, msg, ritems, aitems);
     const out = asZip ? await saveFile(r.data, `Inspeccion_${CAMP.nombre}_${today()}.zip`) : await saveFile(r.xlsx, `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx`);
     if (asZip && $('wf').checked && !RO()) { CAMP.exportTs = Date.now(); await cfgSet('camp:' + CAMP.nombre, CAMP); }
-    msg.textContent = `${out} ${items.length} extintores` + (asZip && $('wf').checked ? `, ${r.ok} fotos.` : '.') + (r.fail ? ` ${r.fail} fotos no se encontraron en el equipo.` : '') + (r.skipped.length ? ` ${r.skipped.length} no se escribieron porque el Excel tenía una inspección más reciente.` : '') + (ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel: cámbialo por el nuevo en Inspecciones.` : '');
+    msg.textContent = `${out} ${items.length} extintores` + (asZip && $('wf').checked ? `, ${r.ok} fotos.` : '.') + (r.fail ? ` ${r.fail} fotos no se encontraron en el equipo.` : '') + (r.skipped.length ? ` ${r.skipped.length} no se escribieron porque el Excel tenía una inspección más reciente.` : '') + (r.calc ? sumCalc(r.calc) : ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel: cámbialo por el nuevo en Inspecciones.` : '');
   } catch (e) { msg.textContent = 'No se pudo generar: ' + (e && e.message || e); }
   finally { btns.forEach(b => b.disabled = false); }
 }
 
+const sumCalc = c => ` Selección: ${c.cs.OK || 0} OK, ${c.cs.Hallazgo || 0} hallazgos, ${c.cs.Pendiente || 0} pendientes. Recorrido: ${c.cr.OK || 0} OK, ${c.cr.Hallazgo || 0} hallazgos, ${c.cr.Pendiente || 0} pendientes.`;
 /* ---------- juntar descargas de varios equipos ---------- */
 function vMerge() {
   app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: 'Juntar descargas' }]) +
@@ -591,7 +785,11 @@ async function juntar() {
     const offerR = x => { const cur = bestR.get(x.key);
       if (cur && (x.fecha < cur.fecha || (x.fecha === cur.fecha && (x.ts || 0) <= (cur.ts || 0)))) return;
       bestR.set(x.key, x); };
-    if ($('mine').checked) { localItems().forEach(offer); localRecItems().forEach(offerR); }
+    const bestA = new Map();
+    const offerA = x => { const cur = bestA.get(x.key);
+      if (cur && (x.fecha < cur.fecha || (x.fecha === cur.fecha && (x.ts || 0) <= (cur.ts || 0)))) return;
+      bestA.set(x.key, x); };
+    if ($('mine').checked) { localItems().forEach(offer); localRecItems().forEach(offerR); localApItems().forEach(offerA); }
     for (const [i, f] of files.entries()) {
       msg.textContent = `Leyendo ${f.name} (${i + 1} de ${files.length})…`;
       const z = await JSZip.loadAsync(await f.arrayBuffer());
@@ -600,13 +798,14 @@ async function juntar() {
       const d = JSON.parse(await dj.async('string')), pre = dj.name.replace(/datos\.json$/, '');
       if (d.inspeccion !== CAMP.nombre) throw new Error(`${f.name} es de la inspección ${d.inspeccion || 'sin nombre'}, no de ${CAMP.nombre}.`);
       for (const x of d.registros || []) if (BYID.has(x.id)) offer({ ...x, get: async s => { const e = z.file(pre + x.paths[s]); return e ? await e.async('blob') : null; } });
+      for (const x of d.apoyos || []) if (x && x.key && x.ap) offerA(x);
       for (const x of d.recorrido || []) offerR({ ...x, paths: x.paths || {}, get: async () => { const e = z.file(pre + x.paths.F); return e ? await e.async('blob') : null; } });
     }
-    const items = [...best.values()], ritems = [...bestR.values()];
-    const r = await build(items, CAMP.base.data.slice(0), true, msg, ritems);
+    const items = [...best.values()], ritems = [...bestR.values()], aitems = [...bestA.values()];
+    const r = await build(items, CAMP.base.data.slice(0), true, msg, ritems, aitems);
     const out = await saveFile(r.data, `Inspeccion_${CAMP.nombre}_conjunto_${today()}.zip`);
     if ($('mine').checked && !RO()) { CAMP.exportTs = Date.now(); await cfgSet('camp:' + CAMP.nombre, CAMP); }
-    msg.textContent = `${out} ${items.length} extintores de ${total} inspecciones leídas` + (conflicts ? ` (${conflicts} repetidas, se dejó la más reciente)` : '') + `, ${r.ok} fotos.` + (ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.fail ? ` ${r.fail} fotos no venían en los ZIP.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel.` : '');
+    msg.textContent = `${out} ${items.length} extintores de ${total} inspecciones leídas` + (conflicts ? ` (${conflicts} repetidas, se dejó la más reciente)` : '') + `, ${r.ok} fotos.` + (r.calc ? sumCalc(r.calc) : ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.fail ? ` ${r.fail} fotos no venían en los ZIP.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel.` : '');
   } catch (e) { msg.textContent = 'No se pudo juntar: ' + (e && e.message || e); }
   finally { $('mg').disabled = false; }
 }

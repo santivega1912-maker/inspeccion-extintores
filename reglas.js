@@ -287,6 +287,90 @@
     return { res, cls, txt, falta: [...new Set(pend)].join(' '), sinInsp, faltan, ownOnly, req, propios: own.map(p => p.code), apoyos: sup, filas };
   }
 
+
+  /* ---------- argumentos para las hojas de detalle ---------- */
+  const CORTO = { 'Polvo químico seco multipropósito ABC': 'PQS ABC', 'Polvo químico seco BC': 'PQS BC', 'Dióxido de carbono (CO₂)': 'CO₂', 'Espuma (AFFF)': 'espuma', 'Agua a presión': 'agua a presión', 'Acetato de potasio': 'acetato de potasio', 'Agente limpio': 'agente limpio' };
+  const corto = t => CORTO[t] || t;
+  const yList = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1];
+  const clsDe = s => CLS.filter(k => has(s, k));
+  const num = n => String(n).replace('.', ',');
+  const FIN = { OK: 'Está OK.', Hallazgo: 'Requiere corrección.', 'No requiere': 'No requiere.' };
+
+  // Detalle de Selección de una ubicación: ¿tipo cumple?, capacidad requerida, ¿capacidad cumple? y argumento
+  function detSel(fx, code, ins) {
+    const u = fx.ubic[code]; if (!u) return null;
+    const s = seleccion(fx, code, ins), req = clsDe(u.clases);
+    const capReq = [u.minA && u.minA + '-A', u.minB && u.minB + '-B', u.minK && num(u.minK) + ' L de clase K'].filter(Boolean);
+    const o = { res: s.res, tipoOk: '', capReq: capReq.join(', ') || 'No exige', capOk: '', arg: '' };
+    const fin = s.res === 'Pendiente' ? 'Pendiente: ' + s.falta.replace(/\.$/, '').replace(/^./, c => c.toLowerCase()) + '.' : FIN[s.res] || s.res + '.';
+    if (u.fijo) { o.arg = u.fijo === 'No requiere' ? 'La ubicación no requiere extintor. No requiere.' : 'Marcado como «' + u.fijo + '» en el Excel de Selección y Recorrido.'; return o; }
+    if (!ins) { o.arg = 'Falta inspeccionar. Pendiente.'; return o; }
+    const debe = req.length ? 'Debe cubrir clase ' + yList(req) + '.' : 'La ubicación no requiere extintor.';
+    const tipo = canon(fx, ins.tipo), cap = str(ins.cap);
+    if (!tipo) { o.tipoOk = 'Sin dato'; o.capOk = 'Sin verificar'; o.arg = debe + ' No se registró el tipo de extintor. Pendiente.'; return o; }
+    if (tipo === NOEXT) { o.tipoOk = req.length ? 'No' : 'No exige'; o.capOk = 'No aplica'; o.arg = debe + ' No hay extintor. ' + fin; return o; }
+    const J = cubreOf(fx, tipo, cap), un = units(fx, cap), m = (fx.sel[tipo] || {})[u.grupo] || '';
+    const cub = req.filter(k => has(J, k)), fal = req.filter(k => !has(J, k));
+    o.tipoOk = m === 'OK' ? 'Sí' : m === 'Hallazgo' ? 'No' : m === 'Según capacidad' ? (un.a === '' ? 'Sin verificar' : fal.length ? 'No' : 'Sí') : 'Sin verificar';
+    let t = 'El ' + corto(tipo) + (clsDe(J).length ? ' cubre clase ' + yList(clsDe(J)) : ' no cubre ninguna de esas clases') + (fal.length && cub.length ? '; no cubre ' + yList(fal) : '') + '.';
+    if (o.tipoOk === 'Sin verificar' && un.a === '' && /A si/i.test(fx.cubre[tipo] || '')) t = 'El agente limpio cubre clase B y C; cubre A solo si la etiqueta lo dice.';
+    if (o.tipoOk === 'No' && !fal.length) t += ' ' + ((fx.mot[tipo] || {})[u.grupo] || 'No es el tipo pedido.');
+    let c;
+    const cmp = [has(J, 'A') && u.minA && ['A', +un.a, u.minA], has(J, 'B') && u.minB && ['B', +un.b, u.minB], has(J, 'K') && u.minK && ['K', +String(un.k).replace(',', '.'), u.minK]].filter(Boolean);
+    if (un.a === '') { o.capOk = 'Sin verificar'; c = 'No se cuenta con dato de capacidad.'; }
+    else if (mismatch(fx, tipo, cap)) { o.capOk = 'No coincide'; c = 'La capacidad ' + cap + ' no coincide con el tipo: revisar la etiqueta.'; }
+    else if (!cmp.length) { o.capOk = 'No exige'; c = ''; }
+    else {
+      const no = cmp.filter(([, v, mn]) => v < mn).map(x => x[0]);
+      o.capOk = no.length ? 'No' : 'Sí';
+      c = 'Se requiere mínimo ' + yList(cmp.map(([k, , mn]) => k === 'K' ? num(mn) + ' L de clase K' : mn + '-' + k)) + ' y la instalada es ' + cap + (no.length ? ': no cumple en clase ' + yList(no) + '.' : ': cumple.');
+    }
+    o.arg = [debe, t, c, fin].filter(Boolean).join(' ');
+    return o;
+  }
+
+  // Detalle de Recorrido de una edificación: quién cubre cada clase, capacidad mínima y argumento
+  function detRec(fx, ed, r) {
+    const quien = {}, fil = k => r.filas.filter(f => f.m[k]);
+    for (const k of CLS) {
+      if (!r.req.includes(k)) { quien[k] = 'No exige'; continue; }
+      if (r.cls[k] !== 'Cubierta') { quien[k] = r.cls[k]; continue; }
+      const f = fil(k).filter(f => f.m[k] === 'Sí').sort((a, b) => (a.p.rel === 'Propio' ? 0 : 1) - (b.p.rel === 'Propio' ? 0 : 1))[0];
+      quien[k] = f.p.rel === 'Propio' ? 'Propio' : 'Apoyo ' + f.p.code;
+    }
+    const capMin = r.req.map(k => k === 'A' ? ed.minA + '-A' : k === 'B' ? ed.minB9 + '-B a 9,15 m o ' + ed.minB15 + '-B hasta 15,25 m' : k === 'K' && ed.minK ? num(ed.minK) + ' L de clase K' : '').filter(Boolean).join('; ') || 'No exige';
+    const desc = f => f.p.code + ' (' + (f.ins ? corto(canon(fx, f.ins.tipo)) || 'sin tipo' : 'sin inspeccionar') + (f.ins && str(f.ins.cap) && units(fx, f.ins.cap).a !== '' ? ', ' + f.ins.cap : '') + ')';
+    const partes = [r.req.length ? 'Exige clase ' + yList(r.req) + '.' : 'No exige clases.'];
+    // Cubiertas por los propios
+    const porProp = new Map();
+    for (const k of r.req) if (quien[k] === 'Propio') { const f = fil(k).find(f => f.p.rel === 'Propio' && f.m[k] === 'Sí'), d = desc(f); porProp.set(d, [...(porProp.get(d) || []), k]); }
+    for (const [d, ks] of porProp) partes.push('El propio ' + d + ' cubre clase ' + yList(ks) + (/, \d|K:/.test(d) ? ', con el tipo y la capacidad.' : ', por el tipo.'));
+    // Cubiertas por apoyo: qué aporta (tipo de riesgo o capacidad)
+    const porAp = new Map();
+    for (const k of r.req) if (quien[k].startsWith('Apoyo')) {
+      const f = fil(k).find(f => f.p.code === quien[k].slice(6) && f.m[k] === 'Sí'), own = fil(k).filter(f => f.p.rel === 'Propio').map(f => f.m[k]);
+      const why = !r.propios.length ? 'la edificación no tiene extintor propio' : own.includes('[no hay extintor]') ? 'en la edificación no hay extintor'
+        : own.some(m => /capacidad no alcanza/.test(m)) ? 'aporta la capacidad que al propio le falta' : own.includes('[no cubre esa clase]') ? 'aporta el tipo de riesgo, que el propio no cubre'
+        : own.some(m => m.startsWith('[queda')) ? 'el propio queda fuera de la distancia' : '';
+      const key = desc(f) + '|' + why; porAp.set(key, [...(porAp.get(key) || []), k]);
+    }
+    for (const [key, ks] of porAp) { const [d, why] = key.split('|'); partes.push('El apoyo ' + d + ', dentro del rango, cubre clase ' + yList(ks) + (why ? ': ' + why : '') + '.'); }
+    // Sin cubrir, pendientes y falta vecino
+    for (const k of r.req) {
+      if (r.cls[k] === 'Sin cubrir') {
+        const ms = fil(k).map(f => (f.p.rel === 'Propio' ? 'el propio ' : 'el apoyo ') + desc(f) + ' ' + f.m[k].slice(1, -1).replace(/^la capacidad no alcanza/, 'no tiene la capacidad mínima').replace(/^fuera/, 'queda fuera'));
+        partes.push('Clase ' + k + ' sin cubrir: ' + (ms.length ? ms.join('; ') : 'no tiene extintor propio ni de apoyo') + '.');
+      } else if (r.cls[k] === 'Pendiente') {
+        const ms = fil(k).filter(f => f.m[k][0] === '{').map(f => f.m[k] === '{esperando inspección}' ? 'esperando inspección de ' + f.p.code : f.p.code + ': ' + f.m[k].slice(1, -1));
+        partes.push('Clase ' + k + ' pendiente' + (ms.length ? ': ' + [...new Set(ms)].join('; ') : ed.dato ? ': ' + ed.dato.replace(/\.$/, '') : '') + '.');
+      } else if (r.cls[k] === 'Falta vecino') partes.push('Clase ' + k + ': falta indicar si hay un extintor de apoyo.');
+    }
+    const sinCap = r.req.some(k => k !== 'C' && r.cls[k] === 'Cubierta' && fil(k).some(f => f.m[k] === 'Sí' && f.ins && units(fx, f.ins.cap).a === ''));
+    if (sinCap) partes.push('No se cuenta con dato de capacidad.');
+    partes.push(FIN[r.res] || r.res + '.');
+    return { quien, capMin, arg: partes.join(' ') };
+  }
+
   function distancia(ed, k) {
     if (k === 'A') return '22,7 m o menos caminando';
     if (k === 'K') return '9,15 m o menos de la cocina';
@@ -296,6 +380,6 @@
 
   // Capacidad guardada -> una de la lista ('Clase K' de versiones anteriores pasa a «Sin número o no se lee»)
   const capCanon = (fx, c) => { c = str(c); if (!c || fx.caps.some(x => x.n === c)) return c; const sn = fx.caps.find(x => /^Sin n/i.test(x.n)); return sn ? sn.n : ''; };
-  const api = { capCanon, canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
+  const api = { detSel, detRec, capCanon, canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Reglas = api;
 })(typeof self !== 'undefined' ? self : this);

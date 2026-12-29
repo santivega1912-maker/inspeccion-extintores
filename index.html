@@ -705,22 +705,22 @@ function calcular(items, aitems) {
   }
   let sinCap = 0;
   const sel = EXT.map(e => { const x = items.find(y => y.id === e.id), u = fx.ubic[e.code] || {};
-    const s = Reglas.seleccion(fx, e.code, x ? { tipo: x.tipo || '', cap: x.cap || '' } : null);
+    const d = Reglas.detSel(fx, e.code, x ? { tipo: x.tipo || '', cap: x.cap || '' } : null) || {};
     const t = x ? (x.tipo === NOEXT ? NOEXT : Reglas.canon(fx, x.tipo)) : '';
     if (x && t && t !== NOEXT && !Reglas.capCanon(fx, x.cap)) sinCap++;
-    return [pad(e.zone), e.code, e.area, u.req || '', t, x ? x.cap || '' : '', x ? x.fecha : '', fx.ubic[e.code] ? s.res : '',
-      s.res === 'Hallazgo' ? s.txt : s.res === 'Pendiente' ? (x ? s.falta : 'Falta inspeccionar.') : ''];
+    return [pad(e.zone), e.code, e.area, u.req || '', t, d.tipoOk || '', d.capReq || '', x ? x.cap || '' : '', d.capOk || '', x ? x.fecha : '', d.res || '', d.arg || ''];
   });
   const dist = a => [a.a && 'A: ' + (a.a === 'Sí' ? '22,7 m o menos' : a.a === 'No' ? 'más de 22,7 m' : a.a), a.b && 'B: ' + a.b.toLowerCase(), a.k && 'K: ' + (a.k === 'Sí' ? '9,15 m o menos' : a.k === 'No' ? 'más de 9,15 m' : a.k)].filter(Boolean).join(', ');
-  const det = res.map(({ ed, r }) => [ed.code.slice(0, 2), ed.code, ed.nombre, ed.clases, ...Reglas.CLS.map(k => r.cls[k] || 'No exige'), r.res, r.res === 'Hallazgo' ? r.txt : r.res === 'Pendiente' ? r.falta : '',
-    r.propios.join(', ') || 'No tiene', r.apoyos.filter((a, i, l) => l.findIndex(b => b.code === a.code) === i).map(a => a.code + (dist(a) ? ' (' + dist(a) + ')' : '')).join('; ')]);
+  const det = res.map(({ ed, r }) => { const d = Reglas.detRec(fx, ed, r);
+    return [ed.code.slice(0, 2), ed.code, ed.nombre, ed.clases, ...Reglas.CLS.map(k => d.quien[k]), d.capMin,
+      r.propios.join(', ') || 'No tiene', r.apoyos.filter((a, i, l) => l.findIndex(b => b.code === a.code) === i).map(a => a.code + (dist(a) ? ' (' + dist(a) + ')' : '')).join('; '), r.res, d.arg]; });
   const cnt = (l, i) => l.reduce((o, r) => (o[r[i]] = (o[r[i]] || 0) + 1, o), {});
-  return { recorrido, tipos: true, cs: cnt(sel, 7), cr: cnt(det, 8), sheets: [
-    { name: 'Detalle Selección', title: 'SELECCIÓN POR UBICACIÓN (calculada por la app)', note: 'Tipo instalado y capacidad de la inspección, frente a lo que se requiere en cada ubicación. No se llena: cambia al volver a descargar. En un Pendiente, la columna Hallazgo dice qué falta.' +
+  return { recorrido, tipos: true, cs: cnt(sel, 10), cr: cnt(det, 11), sheets: [
+    { name: 'Detalle Selección', title: 'SELECCIÓN POR UBICACIÓN (calculada por la app)', note: 'Tipo instalado y capacidad de la inspección, frente a lo que se requiere en cada ubicación. No se llena: cambia al volver a descargar.' +
         (sinCap ? ` ${sinCap} extintores no tienen capacidad registrada: su Selección se evaluó solo por el tipo.` : ''),
-      header: ['Zona', 'Código', 'Ubicación', 'Tipo requerido', 'Tipo instalado', 'Capacidad en la etiqueta', 'Fecha de inspección', 'Selección', 'Hallazgo'], rows: sel, widths: [7, 12, 34, 34, 26, 18, 12, 12, 70] },
-    { name: 'Detalle Recorrido', title: 'RECORRIDO POR EDIFICACIÓN (calculado por la app)', note: 'Distancia hasta un extintor que cubra cada clase que exige la edificación, con los propios y los de apoyo. «Falta vecino»: falta indicar si hay un extintor de apoyo. En un Pendiente, la columna Hallazgo dice qué falta.',
-      header: ['Zona', 'Código', 'Edificación', 'Clases que exige', 'Clase A', 'Clase B', 'Clase C', 'Clase K', 'Recorrido', 'Hallazgo', 'Extintores propios', 'Apoyos y distancia confirmada'], rows: det, widths: [7, 9, 34, 12, 12, 12, 12, 12, 12, 70, 24, 40] }] };
+      header: ['Zona', 'Código', 'Ubicación', 'Tipo requerido', 'Tipo instalado', '¿Tipo cumple?', 'Capacidad requerida', 'Capacidad instalada', '¿Capacidad cumple?', 'Fecha de inspección', 'Selección', 'Argumento'], rows: sel, widths: [7, 12, 30, 30, 24, 10, 16, 16, 12, 12, 12, 80] },
+    { name: 'Detalle Recorrido', title: 'RECORRIDO POR EDIFICACIÓN (calculado por la app)', note: 'Cada clase dice quién la cubre: «Propio» (un extintor de la edificación) o «Apoyo» (otro extintor dentro del rango). Un solo extintor debe cumplir tipo, capacidad y distancia: las capacidades no se suman. «Falta vecino»: falta indicar si hay un extintor de apoyo.',
+      header: ['Zona', 'Código', 'Edificación', 'Clases que exige', 'Clase A', 'Clase B', 'Clase C', 'Clase K', 'Capacidad mínima', 'Extintores propios', 'Apoyos y distancia confirmada', 'Recorrido', 'Argumento'], rows: det, widths: [7, 9, 30, 10, 14, 14, 14, 14, 26, 20, 34, 12, 90] }] };
 }
 async function build(items, base, withFotos, msg, ritems = [], aitems = []) {
   const calc = FX() ? calcular(items, aitems) : null;

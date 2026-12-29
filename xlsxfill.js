@@ -29,8 +29,94 @@
   const refCol = ref => ref.replace(/\d+/g, '');
   const serial = iso => { const [y, m, d] = iso.split('-').map(Number); return (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5; };
   const q = s => String(s).replace(/"/g, '""');
+  let lib0 = null;
+
+
+  // Formato condicional: subrayado solo donde hay ruta de foto. En las hojas de zona, la regla que subraya
+  // los hallazgos se divide en dos: hallazgo (rojo, sin subrayar) y hallazgo con foto (subrayado).
+  async function linkLook(zip, wbDoc, rels, parse, ser) {
+    if (!zip.file('xl/styles.xml')) return;
+    const st = await parse('xl/styles.xml'), sns = st.documentElement.namespaceURI;
+    let dxfs = st.getElementsByTagNameNS(sns, 'dxfs')[0];
+    if (!dxfs) { dxfs = st.createElementNS(sns, 'dxfs'); const after = ['tableStyles', 'colors', 'extLst'].map(n => st.getElementsByTagNameNS(sns, n)[0]).find(Boolean) || null; st.documentElement.insertBefore(dxfs, after); }
+    const list = () => Array.from(dxfs.getElementsByTagNameNS(sns, 'dxf'));
+    const addDxf = xml => { const d = new lib0.DOMParser().parseFromString(`<dxf xmlns="${sns}">${xml}</dxf>`, 'application/xml').documentElement;
+      const n = st.importNode ? st.importNode(d, true) : d; dxfs.appendChild(n); dxfs.setAttribute('count', String(list().length)); return list().length - 1; };
+    const hasU = i => { const d = list()[i]; return !!d && d.getElementsByTagNameNS(sns, 'u').length > 0; };
+    const twin = new Map();
+    const noU = i => { if (twin.has(i)) return twin.get(i); const c = list()[i].cloneNode(true); for (const u of Array.from(c.getElementsByTagNameNS(sns, 'u'))) u.parentNode.removeChild(u);
+      dxfs.appendChild(c); dxfs.setAttribute('count', String(list().length)); twin.set(i, list().length - 1); return list().length - 1; };
+    let U = -1, UB = -1;
+    const dU = () => U >= 0 ? U : (U = addDxf('<font><u val="single"/></font>'));
+    const dUB = () => UB >= 0 ? UB : (UB = addDxf('<font><u val="single"/><color rgb="FF0563C1"/></font>'));
+    let touched = false;
+    const relMap = {}; for (const r of Array.from(rels.getElementsByTagNameNS('*', 'Relationship'))) relMap[r.getAttribute('Id')] = r.getAttribute('Target');
+    // primer argumento de HYPERLINK( ... ) en una fórmula
+    const hlArg = f => { const i = f.indexOf('HYPERLINK('); if (i < 0) return null; let d = 0, q = false;
+      for (let j = i + 10; j < f.length; j++) { const ch = f[j]; if (ch === '"') q = !q; if (q) continue;
+        if (ch === '(') d++; else if (ch === ')') { if (!d) return null; d--; } else if (ch === ',' && !d) return f.slice(i + 10, j); } return null; };
+    const relCols = f => f.replace(/(!)\$([A-Z]{1,3})\$(\d+):\$([A-Z]{1,3})\$(\d+)/, '$1$2$$$3:$4$$$5');
+    for (const sh of Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet'))) {
+      const t = relMap[sh.getAttributeNS(NS_R, 'id') || sh.getAttribute('r:id')]; if (!t) continue;
+      const path = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '');
+      if (!zip.file(path)) continue;
+      const doc = await parse(path), ns = doc.documentElement.namespaceURI;
+      const isReg = sh.getAttribute('name').trim().toUpperCase() === 'REGISTRO';
+      const cfs = Array.from(doc.getElementsByTagNameNS(ns, 'conditionalFormatting'));
+      const have = new Set(cfs.flatMap(c => Array.from(c.getElementsByTagNameNS(ns, 'formula')).map(f => c.getAttribute('sqref') + '|' + f.textContent)));
+      let prio = Math.max(0, ...Array.from(doc.getElementsByTagNameNS(ns, 'cfRule')).map(r => +r.getAttribute('priority') || 0));
+      const fx = new Map();
+      if (!isReg) for (const c of Array.from(doc.getElementsByTagNameNS(ns, 'c'))) { const f = c.getElementsByTagNameNS(ns, 'f')[0]; if (f && f.textContent.includes('HYPERLINK(')) fx.set(c.getAttribute('r'), f.textContent); }
+      if (!isReg && !fx.size) continue;
+      const add = [];
+      const rule = (sqref, formula, dxf) => { if (have.has(sqref + '|' + formula)) return; have.add(sqref + '|' + formula); add.push({ sqref, formula, dxf: typeof dxf === 'function' ? dxf() : dxf }); };
+      const covered = new Set();
+      const cellsOf = sq => { const m = /^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(sq.split(' ')[0]); if (!m) return [];
+        const out = [], c1 = colNum(m[1]), c2 = colNum(m[3] || m[1]); for (let r = +m[2]; r <= +(m[4] || m[2]); r++) for (let c = c1; c <= c2; c++) out.push(colName(c) + r); return out; };
+      if (isReg) {
+        rule('J8:N400', 'AND(J8<>"",S8<>"")', dU); rule('AG8:AG400', 'AND(AG8<>"",AH8<>"")', dU);
+        rule('O8:O400', 'AND(O8<>"",X8<>"")', dUB); rule('H8:H400', '$R8<>""', dUB);
+      } else {
+        for (const cf of cfs) {
+          const sq = cf.getAttribute('sqref') || '', top = sq.split(' ')[0].split(':')[0];
+          for (const r of Array.from(cf.getElementsByTagNameNS(ns, 'cfRule'))) {
+            const id = +r.getAttribute('dxfId'); if (!hasU(id)) continue;
+            const arg = fx.has(top) && hlArg(fx.get(top)); if (!arg) continue;
+            const fe = r.getElementsByTagNameNS(ns, 'formula')[0]; if (!fe) continue;
+            if (fe.textContent.includes(arg) || fe.textContent.includes(relCols(arg))) { cellsOf(sq).forEach(x => covered.add(x)); continue; }
+            r.setAttribute('dxfId', String(noU(id))); touched = true;
+            rule(sq, `AND(${fe.textContent},${sq.includes(':') ? relCols(arg) : arg}<>"")`, id);
+            cellsOf(sq).forEach(x => covered.add(x));
+          }
+        }
+        // las demás celdas con HYPERLINK (foto de identificación, vigencia): subrayadas solo si hay foto
+        const byCol = new Map();
+        for (const [ref, f] of fx) { if (covered.has(ref)) continue; const col = refCol(ref), row = +ref.slice(col.length); if (!byCol.has(col)) byCol.set(col, []); byCol.get(col).push({ row, f }); }
+        for (const [col, cells] of byCol) {
+          cells.sort((a, b) => a.row - b.row);
+          let run = [cells[0]];
+          const flush = () => { const a = hlArg(run[0].f); if (a) rule(run.length > 1 ? `${col}${run[0].row}:${col}${run[run.length - 1].row}` : col + run[0].row, `${a}<>""`, dUB); };
+          for (const c of cells.slice(1)) { const prev = run[run.length - 1];
+            if (c.row === prev.row + 1 && c.f.replace(/\d+/g, '#') === prev.f.replace(/\d+/g, '#')) run.push(c); else { flush(); run = [c]; } }
+          flush();
+        }
+      }
+      if (!add.length && !touched) continue;
+      const lastCf = cfs[cfs.length - 1];
+      const before = lastCf ? lastCf.nextSibling : (['dataValidations', 'hyperlinks', 'printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'drawing', 'legacyDrawing', 'tableParts', 'extLst'].map(n => doc.getElementsByTagNameNS(ns, n)[0]).find(Boolean) || null);
+      for (const a of add) {
+        const cf = doc.createElementNS(ns, 'conditionalFormatting'); cf.setAttribute('sqref', a.sqref);
+        const r = doc.createElementNS(ns, 'cfRule'); r.setAttribute('type', 'expression'); r.setAttribute('priority', String(++prio)); r.setAttribute('dxfId', String(a.dxf));
+        const fe = doc.createElementNS(ns, 'formula'); fe.textContent = a.formula; r.appendChild(fe); cf.appendChild(r);
+        doc.documentElement.insertBefore(cf, before);
+      }
+      zip.file(path, ser(doc)); touched = true;
+    }
+    if (touched) zip.file('xl/styles.xml', ser(st));
+  }
 
   async function fillWorkbook(data, records, lib, opts = {}) {
+    lib0 = lib;
     const { JSZip, DOMParser, XMLSerializer } = lib;
     const zip = await JSZip.loadAsync(data);
     const parse = async p => new DOMParser().parseFromString(await zip.file(p).async('string'), 'application/xml');
@@ -202,6 +288,9 @@
         ct.documentElement.insertBefore(d, ct.documentElement.firstChild); zip.file('[Content_Types].xml', ser(ct));
       }
     }
+
+    // Que solo parezcan vínculo los hallazgos y fotos que sí tienen foto
+    await linkLook(zip, wbDoc, rels, parse, ser);
 
     // hojas de detalle (se reemplazan si ya existen)
     let ctDoc = null;

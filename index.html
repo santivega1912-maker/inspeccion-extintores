@@ -67,6 +67,19 @@ textarea{min-height:70px;resize:vertical}
 .apo .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.apo .row input[type=text]{flex:1;min-width:9em;margin-top:0}
 .ck{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px}.ck input{width:22px;height:22px;flex:none}
 .st{font-size:14px;margin-top:4px}.st .y{color:var(--ok)}.st .n{color:var(--bad)}.st .w{color:var(--warn)}
+.segbtn{border-color:var(--red);margin:4px 0 12px}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:var(--line);border-radius:12px;padding:4px;margin:10px 0 14px}
+.tabs button{min-height:44px;border:0;border-radius:9px;background:transparent;color:var(--ink);font:600 14px Inter,system-ui,sans-serif;cursor:pointer;padding:0 2px}
+.tabs button.on{background:var(--card);color:var(--redk)}
+.acc h3{font-size:18px}.acc .k{font-size:13px;font-weight:600;color:var(--mute)}
+.mv{border-top:1px solid var(--line);padding:8px 0;font-size:15px}.mv small{display:block;color:var(--mute);font-size:13px}
+.mv s{color:var(--mute)}.mv b.q{color:var(--ok)}
+.rs{background:var(--okbg);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:15px}.rs b{display:block}
+.av{background:var(--warnbg);border-radius:10px;padding:8px 12px;margin:8px 0;font-size:14px}.av ul{margin:4px 0 0;padding-left:18px}
+.dq{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;font-size:15px}
+.stack{display:flex;height:14px;border-radius:9px;overflow:hidden;background:var(--line);margin:10px 0 6px}.stack i{display:block}
+.i1{background:var(--ok)}.i2{background:repeating-linear-gradient(45deg,var(--ok) 0 4px,var(--okbg) 4px 8px)}
+details{margin:8px 0}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}summary::before{content:'▸';margin-right:8px;color:var(--redk)}details[open]>summary::before{content:'▾'}
 :focus-visible{outline:3px solid #1240e0;outline-offset:2px}
 @media(max-width:480px){.sum{grid-template-columns:repeat(2,minmax(0,1fr))}h2{font-size:21px}}
 </style>
@@ -78,6 +91,7 @@ textarea{min-height:70px;resize:vertical}
 <script src="jszip.min.js"></script>
 <script src="xlsxfill.js"></script>
 <script src="reglas.js"></script>
+<script src="seguimiento.js"></script>
 <script>
 {
 const VARS = ['Ubicación y acceso', 'Altura de instalación', 'Selección', 'Marcación y señalización', 'Estado físico y presión'];
@@ -120,7 +134,7 @@ const tx = (store, mode, fn) => new Promise((res, rej) => {
 const memFotos = new Map();
 const putFoto = async (k, blob) => { memFotos.set(k, blob); try { await tx('fotos', 'readwrite', s => s.put(blob, k)); } catch {} };
 const getFoto = async k => memFotos.get(k) || (await tx('fotos', 'readonly', s => s.get(k)).catch(() => null));
-const saveRec = async r => { recs.set(r.id, r); try { await tx('insp', 'readwrite', s => s.put(r, r.camp + '|' + r.id)); } catch {} };
+const saveRec = async r => { segCache = null; recs.set(r.id, r); try { await tx('insp', 'readwrite', s => s.put(r, r.camp + '|' + r.id)); } catch {} };
 
 /* ---------- estado ---------- */
 function estado(r) {
@@ -283,7 +297,7 @@ async function saveAp(fecha) {
     if (!st.touched) continue;
     const ed = FX().edif[st.i];
     const r = { camp: CAMP.nombre, tipo: 'rec', key: 'ap|' + nombre, ap: apFromState(st, ed), fecha: fecha || today(), ts };
-    rrecs.set(r.key, r);
+    rrecs.set(r.key, r); segCache = null;
     try { await tx('insp', 'readwrite', s => s.put(r, CAMP.nombre + '|rec|' + r.key)); } catch {}
   }
 }
@@ -309,7 +323,7 @@ const counts = list => { const c = { t: list.length, d: 0, b: 0, co: 0, ca: 0 };
   for (const e of list) { const s = estado(recs.get(e.id)); if (s === 'PENDIENTE' || s === 'INCOMPLETO') continue; c.d++; if (s[0] === 'B') c.b++; else if (s.includes('CORR')) c.co++; else c.ca++; } return c; };
 
 /* ---------- vistas ---------- */
-function go(v) { const same = view.v === v.v && view.id === v.id && view.i === v.i; view = v; if (!same) apd = new Map(); if (v.v !== 'form') draft = null; if (v.v !== 'rec') rdraft = null; render(); scrollTo(0, 0); snap(); }
+function go(v) { const same = view.v === v.v && view.id === v.id && view.i === v.i && view.t === v.t; view = v; if (!same) apd = new Map(); if (v.v !== 'form') draft = null; if (v.v !== 'rec') rdraft = null; render(); scrollTo(0, 0); snap(); }
 function crumb(parts) {
   return `<nav class="crumb">${parts.map((p, i) => i < parts.length - 1 ? `<button data-go='${esc(JSON.stringify(p.to))}'>${esc(p.t)}</button><span>›</span>` : `<span>${esc(p.t)}</span>`).join('')}</nav>`;
 }
@@ -325,6 +339,7 @@ function render() {
   if (view.v === 'insps') return vInsps();
   if (view.v === 'rec') return go({ v: 'edif', z: view.z });
   if (view.v === 'apo') return vApo();
+  if (view.v === 'seg') return vSeg();
 }
 function vZonas() {
   const c = counts(EXT);
@@ -332,6 +347,7 @@ function vZonas() {
     <div class="sum"><div><b>${c.d}/${c.t}</b><span>Inspeccionados</span></div><div><b>${c.b}</b><span>Buen estado</span></div>
     <div><b>${c.co}</b><span>Requieren corrección</span></div><div><b>${c.ca}</b><span>Requieren cambio</span></div></div>
     <div class="top"><button class="btn sec" data-go='{"v":"export"}'>Descargar Excel y fotos</button><button class="btn sec" data-go='{"v":"merge"}'>Juntar descargas</button><button class="btn sec" data-go='{"v":"insps"}'>Inspecciones</button></div>
+    ${FX() ? `<button class="item segbtn" data-go='{"v":"seg","t":"estado"}'><span class="t"><b>Seguimiento</b><small>Qué edificaciones están cubiertas, qué mover o comprar y qué ya se hizo</small></span><span class="c">Abrir</span></button>` : ''}
     <h3>Elige la zona</h3>
     ${FX() ? '' : '<p class="hint">Para que la app califique sola Selección y Recorrido, carga el Excel de Selección y Recorrido en Inspecciones.</p>'}
     <div class="list">${Object.keys(ZONES).map(Number).map(z => { const l = EXT.filter(e => e.zone === z), k = counts(l), rz = FX() ? zoneRec(z) : null;
@@ -552,11 +568,11 @@ async function saveFile(blob, name) {
 function setList(d) { ZONES = d.zones; EXT = d.ext; BYID.clear(); BYCODE.clear(); EXT.forEach(e => { BYID.set(e.id, e); BYCODE.set(e.code, e); }); }
 function setSync() { $('sync').textContent = 'Solo en este equipo'; }
 
-const pendingExport = () => [...recs.values(), ...rrecs.values()].some(r => r.ts > (CAMP?.exportTs || 0));
+const pendingExport = () => [...recs.values(), ...rrecs.values(), ...(SEG ? [SEG] : [])].some(r => r.ts > (CAMP?.exportTs || 0));
 async function loadCamp(nombre) {
   CAMP = await cfgGet('camp:' + nombre); recs.clear(); rrecs.clear();
   if (!CAMP) return;
-  setList(CAMP.list);
+  setList(CAMP.list); SEG = (await cfgGet('seg:' + nombre)) || null; segCache = null;
   const all = await new Promise(res => { const r = idb.transaction('insp').objectStore('insp').getAll(); r.onsuccess = () => res(r.result); r.onerror = () => res([]); }).catch(() => []);
   all.filter(r => r.camp === nombre).forEach(r => r.tipo === 'rec' ? rrecs.set(r.key, r) : recs.set(r.id, r));
 }
@@ -575,6 +591,7 @@ async function vSetup(list) {
     <h2 style="margin-top:20px">Datos de Selección y Recorrido</h2>
     <section class="box"><p class="hint">Excel con lo que se requiere en cada ubicación y edificación, las reglas de la NFPA 10 y los apoyos con su distancia ya confirmada. Con él la app califica sola la Selección de cada extintor y el Recorrido de cada edificación. Queda solo en este equipo. Si los extintores ya inspeccionados no tienen tipo, se toma el de la hoja Inspección de ese Excel.</p>
       <p class="hint">${FX() ? `Cargado: ${esc(FX().file || '')} (${esc(fmt(FX().fecha))}) · ${Object.keys(FX().ubic).length} ubicaciones · ${FX().edif.length} edificaciones` : 'Sin cargar.'}</p>
+      <div id="apdif"></div>
       <input type="file" id="xr" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p id="smsg3" class="hint"></p></section>` : '') +
     `<h2 style="margin-top:20px">${names.length ? 'Nueva inspección' : 'Primer uso: nueva inspección'}</h2>
     <section class="box"><p class="hint">Todas las personas que participan deben usar el mismo nombre; solo se juntan descargas con el mismo nombre. Al empezar una nueva, la anterior queda cerrada para consulta y todos los extintores arrancan como pendientes.</p>
@@ -582,6 +599,7 @@ async function vSetup(list) {
       <p class="hint" style="margin-top:12px">Elige la herramienta de Excel. De la hoja REGISTRO se toma la lista de zonas, edificaciones y extintores. Si trae datos de otra inspección, se borran en la copia de esta inspección (tu archivo no cambia). Todo queda solo en este equipo.</p>
       ${warn ? `<p class="err">La inspección ${esc(CUR)} tiene cambios que no has descargado. Descárgala antes de empezar otra; sus datos quedan guardados para consulta.</p>` : ''}
       <input type="file" id="xl" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p id="smsg" class="hint"></p></section>`;
+  paintApDif();
   app.querySelectorAll('[data-camp]').forEach(b => b.onclick = async () => { await loadCamp(b.dataset.camp); go({ v: 'zonas' }); });
   if ($('xl2')) $('xl2').onchange = async ev => {
     const f = ev.target.files[0]; if (!f) return;
@@ -606,7 +624,7 @@ async function vSetup(list) {
       const fx = await Reglas.readReglas(await f.arrayBuffer(), LIB);
       fx.file = f.name; fx.fecha = today();
       const fuera = EXT.filter(e => !fx.ubic[e.code]).length;
-      CAMP.reglas = fx; EDIDX = null; await cfgSet('camp:' + CAMP.nombre, CAMP);
+      CAMP.reglas = fx; EDIDX = null; segCache = null; await cfgSet('camp:' + CAMP.nombre, CAMP);
       let n = 0, cv = 0;
       for (const r of [...recs.values()]) {
         const e = BYID.get(r.id), u = e && fx.ubic[e.code];
@@ -616,6 +634,7 @@ async function vSetup(list) {
         await saveRec({ ...r, tipo: t0, cap: fx.caps.some(c => c.n === u.cap0) ? u.cap0 : '', tipoDe: 'excel' }); n++;
       }
       m.textContent = `Listo: ${Object.keys(fx.ubic).length} ubicaciones y ${fx.edif.length} edificaciones.` + (n ? ` Se tomó el tipo de ${n} extintores ya inspeccionados.` : '') + (cv ? ` ${cv} tipos guardados se pasaron al nombre nuevo (los que no son un tipo de extintor quedan sin tipo).` : '') + (fuera ? ` ${fuera} extintores de la lista no están en este Excel: su Selección queda como antes.` : '');
+      paintApDif();
       ev.target.value = '';
     } catch (e) { m.textContent = 'No se pudo leer: ' + (e.message || e); }
   };
@@ -636,6 +655,8 @@ async function vSetup(list) {
       for (const r of [...rrecs.values()].filter(r => r.key.startsWith('ap|'))) {
         const n = { ...r, camp: nombre }; try { await tx('insp', 'readwrite', st => st.put(n, nombre + '|rec|' + n.key)); } catch {}
       }
+      // también las distancias corregidas y los extintores marcados para no mover; las acciones se quedan en su inspección
+      if (SEG && (Object.keys(SEG.dist).length || Object.keys(SEG.conf).length || SEG.fijos.length)) await cfgSet('seg:' + nombre, { ...segNuevo(), dist: { ...SEG.dist }, conf: { ...SEG.conf }, fijos: SEG.fijos.slice(), ts: Date.now() });
       CUR = nombre; await loadCamp(nombre);
       m.textContent = `Listo: inspección ${nombre} con ${list.ext.length} extintores.`;
       setTimeout(() => go({ v: 'zonas' }), 1000);
@@ -724,15 +745,18 @@ function calcular(items, aitems) {
 }
 async function build(items, base, withFotos, msg, ritems = [], aitems = []) {
   const calc = FX() ? calcular(items, aitems) : null;
+  if (calc && SEG && SEG.ts) { try { calc.sheets.push(await segHoja()); } catch (e) { console.error(e); } }
   const { zip: xz, missing, skipped, recMissing, recRows } = await XlsxFill.fillWorkbook(base, items.map(toFill), LIB,
     calc ? calc : { recorrido: ritems.map(x => ({ key: x.key, fecha: x.fecha, ok: x.ok, txt: x.txt, foto: x.paths.F || null })) });
   const xlsx = await xz.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   const z = new JSZip(), root = `Inspeccion ${CAMP.nombre}/`;
   z.file(root + `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx`, xlsx);
   z.file(root + 'datos.json', JSON.stringify({ app: 'inspeccion-extintores', version: 1, inspeccion: CAMP.nombre, exportado: new Date().toISOString(),
-    registros: items.map(({ get, ...x }) => x), recorrido: ritems.map(({ get, ...x }) => x), apoyos: aitems }, null, 1));
+    registros: items.map(({ get, ...x }) => x), recorrido: ritems.map(({ get, ...x }) => x), apoyos: aitems, seguimiento: segJson || SEG || undefined }, null, 1));
+  segJson = null;
   let ok = 0, fail = 0;
   if (withFotos) {
+    for (const h of (SEG ? SEG.acc : []).filter(x => x.hecho && x.hecho.foto)) { const b = await getFoto(h.hecho.foto); if (b) { z.file(root + segFotoRuta(h), b); ok++; } else fail++; }
     const all = [...items, ...ritems].flatMap(x => Object.entries(x.paths).filter(([s]) => s !== 'V3').map(([s, p]) => ({ x, s, p })));
     for (const [i, f] of all.entries()) {
       msg.textContent = `Agregando fotos ${i + 1} de ${all.length}…`;
@@ -798,6 +822,7 @@ async function juntar() {
     const offerA = x => { const cur = bestA.get(x.key);
       if (cur && (x.fecha < cur.fecha || (x.fecha === cur.fecha && (x.ts || 0) <= (cur.ts || 0)))) return;
       bestA.set(x.key, x); };
+    let seg = $('mine').checked ? SEG : null;
     if ($('mine').checked) { localItems().forEach(offer); localRecItems().forEach(offerR); localApItems().forEach(offerA); }
     for (const [i, f] of files.entries()) {
       msg.textContent = `Leyendo ${f.name} (${i + 1} de ${files.length})…`;
@@ -807,9 +832,11 @@ async function juntar() {
       const d = JSON.parse(await dj.async('string')), pre = dj.name.replace(/datos\.json$/, '');
       if (d.inspeccion !== CAMP.nombre) throw new Error(`${f.name} es de la inspección ${d.inspeccion || 'sin nombre'}, no de ${CAMP.nombre}.`);
       for (const x of d.registros || []) if (BYID.has(x.id)) offer({ ...x, get: async s => { const e = z.file(pre + x.paths[s]); return e ? await e.async('blob') : null; } });
-      for (const x of d.apoyos || []) if (x && x.key && x.ap) offerA(x);
+      for (const x of d.apoyos || []) if (x && x.key && 'ap' in x) offerA(x);
+      if (d.seguimiento && (!seg || (d.seguimiento.ts || 0) > (seg.ts || 0))) seg = d.seguimiento;
       for (const x of d.recorrido || []) offerR({ ...x, paths: x.paths || {}, get: async () => { const e = z.file(pre + x.paths.F); return e ? await e.async('blob') : null; } });
     }
+    segJson = seg;
     const items = [...best.values()], ritems = [...bestR.values()], aitems = [...bestA.values()];
     const r = await build(items, CAMP.base.data.slice(0), true, msg, ritems, aitems);
     const out = await saveFile(r.data, `Inspeccion_${CAMP.nombre}_conjunto_${today()}.zip`);
@@ -820,6 +847,274 @@ async function juntar() {
 }
 
 function snap() {}
+
+
+/* ---------- seguimiento: plan de movimientos (se guarda aparte; la inspección no se modifica) ---------- */
+let SEG = null, segCache = null, segJson = null, segRech = null, segAbre = null;
+const segNuevo = () => ({ v: 1, camp: CAMP.nombre, ts: 0, dist: {}, conf: {}, fijos: [], rech: [], acc: [] });
+const segFotoRuta = x => `Fotos/Seguimiento/Accion_${x.id}.jpg`;
+async function segSave() { SEG.ts = Date.now(); segCache = null; await tx('cfg', 'readwrite', s => s.put(SEG, 'seg:' + CAMP.nombre)); }
+const TC = { 'Polvo químico seco multipropósito ABC': 'polvo ABC', 'Polvo químico seco BC': 'polvo BC', 'Dióxido de carbono (CO₂)': 'CO₂', 'Agua a presión': 'agua a presión', 'Acetato de potasio': 'clase K (acetato de potasio)' };
+const tc = t => TC[t] || t || 'sin tipo';
+const lug = c => c === Seguimiento.RES ? 'Reserva' : c.startsWith('NUEVO|JUNTO A ') ? 'Lugar nuevo junto al ' + c.slice(14) : c.startsWith('NUEVO|') ? 'Lugar nuevo en ' + c.slice(6).replace(/\|K$/, ', junto a la cocina') : c;
+const areaDe = c => BYCODE.get(c)?.area || '';
+const yL = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1];
+const DTX = { A: '22,7 m o menos caminando', B: '9,15 m o menos', K: '9,15 m o menos de la cocina' };
+const dKey = q => q.e + '|' + q.code + '|' + (q.dk || q.k);
+
+function segRegs() {
+  return doneRecs().map(r => { const e = BYID.get(r.id), v = effV(r); return { code: e.code, ts: r.ts, tipo: r.tipo === NOEXT ? NOEXT : Reglas.canon(FX(), r.tipo), cap: r.cap || '', vig: r.vig.date || '', vigTxt: r.vig.txt || '', fis: v[4] && !v[4].ok ? v[4].txt : '', obs: r.obs }; });
+}
+// Estado de hoy = inspección + acciones ya hechas. Si una ubicación se volvió a inspeccionar después, vale lo inspeccionado.
+function segBase(M, regs) {
+  const S = Seguimiento.estadoInicial(regs), ts = new Map(regs.map(r => [r.code, r.ts]));
+  for (const x of SEG.acc.filter(x => x.hecho).sort((a, b) => a.hecho.ts - b.hecho.ts)) {
+    const h = x.hecho;
+    S.res = S.res.filter(u => !h.usa.includes(u.uid)); S.res.push(...h.reserva);
+    if (x.a.nuevo && !S.nuevos.some(n => n.code === x.a.nuevo.code)) S.nuevos.push(x.a.nuevo);
+    for (const [c, u] of Object.entries(h.queda)) if (!((ts.get(c) || 0) > h.ts)) S.at.set(c, u);
+    if (x.a.acercar) S.sin[x.a.acercar.code] = { e: x.a.acercar.e, b: '9,15 m o menos' };
+  }
+  return S;
+}
+function segCalc() {
+  if (segCache) return segCache;
+  const regs = segRegs(), fx = FX();
+  const M = Seguimiento.crear(fx, { dist: SEG.dist, fijos: SEG.fijos, rech: SEG.rech.map(r => r.key), aps: apOf, hoy: today() });
+  const hoy = segBase(M, regs); let S = hoy; const pend = [];
+  for (const x of SEG.acc.filter(x => !x.hecho)) { const o = M.efecto(S, x.a); pend.push({ x, o, S0: S }); if (o) S = o.T; }
+  const P = M.plan(S);
+  let Q = S; for (const p of P.pasos) { p.antes = Q; Q = M.aplicar(Q, p); }
+  return segCache = { M, regs, hoy, acep: S, pend, P, ab: M.abiertos(P.S) };
+}
+// Ubicaciones que cambian con una acción: qué hay hoy y qué queda
+function filasMov(a, S) {
+  const l = new Map(), pon = c => { if (!l.has(c)) l.set(c, { c, hoy: S && c !== Seguimiento.RES ? S.at.get(c) : null, queda: null }); return l.get(c); };
+  for (const m of a.movs) { if (m.de !== Seguimiento.RES && m.de !== Seguimiento.COMPRA) pon(m.de).hoy = { tipo: m.tipo, uid: m.u }; }
+  for (const m of a.movs) if (m.a !== Seguimiento.RES) { const f = pon(m.a); f.queda = m; }
+  return [...l.values()];
+}
+const deDonde = m => m.de === Seguimiento.COMPRA ? 'se compra' : m.de === Seguimiento.RES ? `es el que salió del ${m.u}` : `viene del ${m.de}`;
+function segTitulo(a) {
+  const e = a.movs.filter(m => m.a !== Seguimiento.RES), m = e[0];
+  if (a.tipo === 'acercar') return `Mover el ${a.acercar.code} más cerca del riesgo clase B`;
+  if (a.tipo === 'intercambiar') return `Intercambiar el ${m.de} con el ${m.a}`;
+  if (a.tipo === 'agregar') return `Comprar un ${tc(m.tipo)}: ${lug(m.a).replace(/^L/, 'l')}`;
+  if (a.tipo === 'cambiar') return `Comprar un ${tc(m.tipo)} para el ${m.a}`;
+  return `Llevar el ${m.u} a: ${lug(m.a).replace(/^L(?=ugar)/, 'l')}`;
+}
+const SEGK = { intercambiar: 'Intercambiar', reubicar: 'Reubicar', cambiar: 'Cambiar el tipo', agregar: 'Agregar', acercar: 'Mover dentro del mismo lugar' };
+function segRazon(a, ef) {
+  if (a.tipo === 'acercar') return `${a.acercar.e} tiene extintores que sirven, pero quedan a más de 9,15 m del punto con riesgo clase B (líquidos o gases inflamables).`;
+  if (ef.clases) { const m = a.movs.find(m => m.a !== Seguimiento.RES), c = ['A', 'B', 'C', 'K'].filter(k => ef.ks.includes(k));
+    return `Hoy nadie cubre la clase ${yL(c)} ahí, y el ${tc(m.tipo)} sí la cubre.`; }
+  if (ef.propias.length) return `${yL(ef.propias)} hoy depende de un extintor de apoyo y quedaría con uno propio.`;
+  return 'Quita un extintor de agua de un sitio con riesgo eléctrico.';
+}
+function segEf(M, S, a, o) { // resumen para mostrar
+  const ks = new Set(), toc = [];
+  FX().edif.forEach((ed, i) => { const r0 = M.rec(S, i), r1 = M.rec(o.T, i); if (r0 !== r1) for (const k of r0.req) if (r0.cls[k] !== 'Cubierta' && r1.cls[k] === 'Cubierta') { ks.add(k); if (!toc.includes(ed.nombre)) toc.push(ed.nombre); } });
+  return { ...o, T: null, ks: [...ks], toc };
+}
+function capMin(m, a) {
+  const fx = FX(), u = fx.ubic[m.a], n = a.nuevo && a.nuevo.code === m.a ? a.nuevo : null, J = Reglas.cubreOf(fx, m.tipo, ''), eds = n ? n.pares.map(p => fx.edif.find(e => e.nombre === p.e)) : [];
+  const A = u ? u.minA : Math.max(0, ...eds.map(e => e.minA)), B = u ? u.minB : Math.max(0, ...eds.map(e => e.minB9)), K = u ? u.minK : Math.max(0, ...eds.map(e => e.minK || 0));
+  return [J.includes('A') && A && A + '-A', J.includes('B') && B && B + '-B', J.includes('K') && K && String(K).replace('.', ',') + ' L de clase K'].filter(Boolean).join(' y ');
+}
+function segAvisos(M, S, a, o) {
+  const l = [], hoy = today();
+  for (const m of a.movs) {
+    if (m.a === Seguimiento.RES) continue;
+    const u = m.de === Seguimiento.COMPRA ? null : S.at.get(m.de) || S.res.find(x => x.uid === m.u), c = capMin(m, a);
+    if (!u) { l.push(`Comprar con capacidad mínima ${c || 'según el riesgo'}.`); continue; }
+    const cap = u.cap && !/^Sin/.test(u.cap);
+    if (!cap && c) l.push(`Verificar en la etiqueta del ${m.u} que tenga mínimo ${c}: no hay capacidad registrada.`);
+    if (u.vig && u.vig < hoy) l.push(`El ${m.u} está vencido desde el ${fmt(u.vig)}: recargarlo antes de moverlo.`);
+    else if (u.vig && u.vig <= addDays(hoy, 30)) l.push(`El ${m.u} vence el ${fmt(u.vig)}.`);
+    if (u.fis) l.push(`El ${m.u} tiene un hallazgo de estado físico: ${u.fis}.`);
+  }
+  for (const c of new Set(a.movs.map(m => m.a))) if (FX().ubic[c] && M.sel(o.T, c) === 'Hallazgo' && M.sel(S, c) !== 'Hallazgo') l.push(`El ${c} queda con un tipo distinto al requerido en ese punto (hallazgo de Selección), pero la edificación sigue cubierta.`);
+  if (a.tipo === 'acercar') l.push('El extintor deja de contar como apoyo de otras edificaciones hasta que se confirmen las distancias desde el nuevo punto.');
+  if (a.nuevo) { const p = a.nuevo.pares, b = p.some(x => x.b); if (a.nuevo.junto) l.push(`Es un extintor adicional, al lado del ${a.nuevo.junto}. Necesita su propio código en la lista.`);
+    else l.push(`Instalarlo ${p[0].k ? 'a 9,15 m o menos de la cocina' : 'donde quede a 22,7 m o menos de todo el lugar' + ((FX().edif.find(e => e.nombre === p[0].e) || {}).clases.includes('B') ? ' y a 9,15 m o menos del riesgo clase B' : '')}. Necesita su propio código en la lista.`); }
+  return [...new Set(l)];
+}
+// Distancias que deben confirmarse antes de aceptar
+function segDist(a, o) {
+  const m = new Map();
+  for (const q of o.apoyos) { const k = { ...q, code: q.junto || q.code }; if (!SEG.conf[dKey(k)]) m.set(dKey(k), k); }
+  if (a.tipo === 'acercar') { const k = { e: a.acercar.e, code: a.acercar.code, dk: 'lugar' }; if (!SEG.conf[dKey(k)]) m.set(dKey(k), k); }
+  return [...m.values()];
+}
+const segMovHtml = (a, S) => a.tipo === 'acercar' ? `<div class="mv"><b>${esc(a.acercar.code)}</b> · ${esc(tc(a.acercar.tipo))}<small>${esc(areaDe(a.acercar.code))}</small>Pasa a un punto a 9,15 m o menos del riesgo clase B, en el mismo lugar.</div>`
+  : filasMov(a, S).map(f => `<div class="mv"><b>${esc(lug(f.c))}</b>${areaDe(f.c) ? `<small>${esc(areaDe(f.c))}</small>` : '<br>'}
+      ${f.hoy ? `<s>${esc(tc(f.hoy.tipo))}</s>` : 'Sin extintor'} → ${f.queda ? `<b class="q">${esc(tc(f.queda.tipo))}</b> <span class="hint">(${esc(deDonde(f.queda))})</span>` : 'queda sin extintor; el sitio no lo exige'}</div>`).join('') +
+    a.movs.filter(m => m.a === Seguimiento.RES).map(m => `<div class="mv">El ${esc(tc(m.tipo))} del <b>${esc(m.de)}</b> queda libre, en reserva.</div>`).join('');
+function segResuelve(ef) {
+  const n = ef.resuelve.length, p = ef.resuelve.filter(x => x.propio).map(x => x.e), q = ef.resuelve.filter(x => !x.propio).map(x => x.e), parc = (ef.toc || []).filter(e => !ef.resuelve.some(x => x.e === e));
+  return `<div class="rs">${n ? `<b>Resuelve ${n} ${n === 1 ? 'edificación' : 'edificaciones'}</b>` : ef.clases ? '<b>Resuelve una parte</b>' : `<b>Mejora opcional</b>`}
+    ${p.length ? `Con extintor propio: ${esc(yL(p))}.<br>` : ''}${q.length ? `Con apoyo: ${esc(yL(q))}.<br>` : ''}${parc.length ? `Avanza, pero aún le falta otra clase: ${esc(yL(parc))}.` : ''}${!n && !ef.clases && ef.propias.length ? `Deja de depender de un apoyo: ${esc(yL(ef.propias))}.` : ''}</div>`;
+}
+const segTabs = t => `<div class="tabs" role="tablist">${[['estado', 'Estado'], ['plan', 'Plan'], ['ejec', 'Ejecución'], ['ext', 'Extintores']].map(([k, n]) => `<button role="tab" aria-selected="${t === k}" class="${t === k ? 'on' : ''}" data-go='{"v":"seg","t":"${k}"}'>${n}</button>`).join('')}</div>`;
+let segTurno = 0;
+function vSeg() {
+  if (!FX()) return go({ v: 'zonas' });
+  if (!SEG) SEG = segNuevo();
+  const t = view.t || 'estado', cab = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: 'Seguimiento' }]) + '<h2>Seguimiento</h2>' + segTabs(t);
+  if (!doneRecs().length) { app.innerHTML = cab + '<section class="box"><p>Todavía no hay extintores inspeccionados. El plan se calcula con la inspección.</p></section>'; return; }
+  if (segCache) { app.innerHTML = cab + segVista(t); return; }
+  app.innerHTML = cab + '<p>Calculando el plan…</p>'; const n = ++segTurno;
+  setTimeout(() => { if (n !== segTurno || view.v !== 'seg') return;
+    try { segCalc(); app.innerHTML = cab + segVista(view.t || 'estado'); }
+    catch (e) { console.error(e); app.innerHTML = cab + `<p class="err">No se pudo calcular el plan: ${esc(e.message || e)}</p>`; } }, 30);
+}
+function segVista(t) { const c = segCalc(); return t === 'plan' ? segPlan(c) : t === 'ejec' ? segEjec(c) : t === 'ext' ? segExt(c) : segEstado(c); }
+function segEstado({ M, regs, hoy, acep, P, ab }) {
+  const N = FX().edif.length, h = M.cuenta(hoy), a = M.cuenta(acep), p = M.cuenta(P.S), pc = n => (n / N * 100).toFixed(1);
+  const lista = (r, f) => FX().edif.map((ed, i) => ({ ed, r: M.rec(hoy, i) })).filter(x => x.r.res === r).map(f).join('');
+  const comp = P.pasos.flatMap(x => x.movs).filter(m => m.de === Seguimiento.COMPRA).reduce((o, m) => (o[m.tipo] = (o[m.tipo] || 0) + 1, o), {}), nC = Object.values(comp).reduce((x, y) => x + y, 0);
+  const nd = Object.values(SEG.dist).length;
+  return `<section class="box"><h3>${h.OK} de ${N} edificaciones cubiertas hoy</h3>
+      <div class="stack"><i class="i1" style="width:${pc(h.OK)}%"></i><i class="i2" style="width:${pc(p.OK - h.OK)}%"></i></div>
+      <p class="hint">Con todo el plan quedarían ${p.OK} de ${N}.${a.OK !== h.OK ? ` Con lo que ya aceptaste, ${a.OK}.` : ''}</p></section>
+    <div class="sum" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><b>${h.OK}</b><span>Cubiertas</span></div><div><b>${h.Hallazgo}</b><span>Sin cubrir</span></div><div><b>${h.Pendiente}</b><span>Pendientes de un dato</span></div></div>
+    <section class="box"><h3>Qué propone el plan</h3><p>${P.pasos.filter(x => !x.movs.some(m => m.de === Seguimiento.COMPRA)).length} acciones sin comprar y ${nC} ${nC === 1 ? 'compra' : 'compras'}${nC ? ': ' + esc(yL(Object.entries(comp).map(([t, n]) => `${n} de ${tc(t)}`))) : ''}.</p>
+      <button class="btn" data-go='{"v":"seg","t":"plan"}'>Ver el plan</button></section>
+    ${nd ? `<p class="hint">Aquí se usan ${nd} distancias que respondiste en Seguimiento. La inspección no cambió, así que su Recorrido puede dar distinto.</p>` : ''}
+    <details><summary>Sin cubrir hoy (${h.Hallazgo})</summary><div class="list">${lista('Hallazgo', ({ ed, r }) => `<div class="item" style="cursor:default"><span class="t">${esc(ed.nombre)}<small>Falta clase ${r.req.filter(k => r.cls[k] !== 'Cubierta').join(', ')}</small></span></div>`)}</div></details>
+    <details><summary>Pendientes de un dato (${h.Pendiente})</summary><div class="list">${lista('Pendiente', ({ ed, r }) => `<div class="item" style="cursor:default"><span class="t">${esc(ed.nombre)}<small>${esc(r.falta)}</small></span></div>`)}</div></details>
+    ${ab.medir.length + ab.otros.length ? `<details open><summary>Lo que el plan no puede resolver (${ab.medir.length + ab.otros.length})</summary><div class="list">${ab.medir.map(x => `<div class="item" style="cursor:default"><span class="t">${esc(x.e)}<small>Tiene extintores, pero quedan lejos. Hay que medir en el sitio para decidir cuántos se necesitan y dónde.</small></span></div>`).join('')}${ab.otros.map(x => `<div class="item" style="cursor:default"><span class="t">${esc(x.e)}<small>Sigue sin cubrir la clase ${x.fal.join(', ')}.${ab.preg.some(q => q.e === x.e) ? ' Falta una distancia: respóndela en Plan.' : ' No se encontró una acción válida.'}</small></span></div>`).join('')}</div></details>` : ''}`;
+}
+function segTarjeta(p, i) {
+  const c = segCalc(), o = c.M.efecto(p.antes, p), ef = segEf(c.M, p.antes, p, o), av = segAvisos(c.M, p.antes, p, o), ds = segDist(p, o), num = k => c.P.pasos.findIndex(x => x.key === k) + 1, ro = RO() ? 'disabled' : '';
+  const us = [...new Set([...p.movs.filter(m => m.de !== Seguimiento.COMPRA).map(m => m.u), ...(p.acercar ? [p.acercar.u] : [])])];
+  return `<section class="box acc" data-acc="${i}"><span class="k">${i + 1} · ${SEGK[p.tipo]}${p.movs.some(m => m.de === Seguimiento.COMPRA) ? ' · requiere compra' : ' · sin comprar'}</span><h3>${esc(segTitulo(p))}</h3>
+    ${segResuelve(ef)}<p style="margin:6px 0">${esc(segRazon(p, ef))}</p>${segMovHtml(p, p.antes)}
+    ${av.length ? `<div class="av"><b>Antes de hacerlo</b><ul>${av.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${p.con.length ? `<p class="hint">Se completa con la acción ${yL(p.con.map(num))}.</p>` : ''}
+    ${ds.map((q, j) => `<div class="dq">${q.dk === 'lugar' ? `¿Hay un punto libre para el ${esc(q.code)} a 9,15 m o menos del riesgo clase B?` : `¿El ${esc(q.code)}${areaDe(q.code) ? ` (${esc(areaDe(q.code))})` : ''} está a ${DTX[q.dk]} de ${esc(q.e)}?`}
+      <div class="seg"><button type="button" class="okb" data-sq="${i}|${j}|1" ${ro}>Sí</button><button type="button" class="hb" data-sq="${i}|${j}|0" ${ro}>No</button></div></div>`).join('')}
+    ${segRech === p.key ? `<div class="dq"><b>¿Por qué no?</b><textarea id="segmot" maxlength="250" placeholder="Motivo (opcional)"></textarea>
+        <div class="top"><button class="btn" data-srx="${i}">Buscar otra opción</button>${us.map(u => `<button class="btn sec" data-sfix="${esc(u)}">No mover nunca el ${esc(u)}</button>`).join('')}<button class="btn sec" data-srn>Volver</button></div></div>`
+      : `<div class="top"><button class="btn" data-sac="${i}" ${ds.length || p.dep.length ? 'disabled' : ro}>Aceptar</button><button class="btn sec" data-srj="${i}" ${ro}>Rechazar</button></div>
+    ${p.dep.length ? `<p class="hint">Primero acepta la acción ${yL(p.dep.map(num))}.</p>` : ds.length ? '<p class="hint">Responde la distancia para poder aceptarla.</p>' : ''}`}</section>`;
+}
+function segPlan({ P, ab }) {
+  const g = [['gratis', 'Sin comprar'], ['compra', 'Con compra']], es = p => p.movs.some(m => m.de === Seguimiento.COMPRA) ? 'compra' : 'gratis', ro = RO() ? 'disabled' : '';
+  return `${ab.preg.length ? `<section class="box"><h3>Distancias que faltan</h3><p class="hint">Con esto la app puede buscar más soluciones.</p>${ab.preg.map((q, j) => `<div class="dq">¿El ${esc(q.code)} (${esc(areaDe(q.code))}) queda a ${DTX[q.k]} de ${q.k === 'A' ? 'todo el lugar en' : ''} ${esc(q.e)}?
+      <div class="seg"><button class="okb" data-sp="${j}|1" ${ro}>Sí</button><button class="hb" data-sp="${j}|0" ${ro}>No</button></div></div>`).join('')}</section>` : ''}
+    ${P.pasos.length ? '' : '<section class="box"><p>No hay acciones nuevas por proponer.</p></section>'}
+    ${g.map(([k, n]) => { const l = P.pasos.map((p, i) => [p, i]).filter(([p]) => es(p) === k); return l.length ? `<h3>${n} (${l.length})</h3>` + l.map(([p, i]) => segTarjeta(p, i)).join('') : ''; }).join('')}
+    ${SEG.rech.length ? `<details><summary>Rechazadas (${SEG.rech.length})</summary>${SEG.rech.map((r, j) => `<section class="box"><h3>${esc(r.titulo)}</h3><p class="hint">${esc(r.txt || 'Sin motivo escrito')}</p><button class="btn sec" data-srv="${j}" ${ro}>Volver a considerar</button></section>`).join('')}</details>` : ''}
+    ${SEG.fijos.length ? `<details><summary>Extintores que no se mueven (${SEG.fijos.length})</summary>${SEG.fijos.map(u => `<div class="item" style="cursor:default"><span class="t"><b>${esc(u)}</b><small>${esc(areaDe(u))}</small></span><button class="btn sec" data-sfx="${esc(u)}" ${ro}>Permitir</button></div>`).join('')}</details>` : ''}
+    ${Object.keys(SEG.dist).length ? `<details><summary>Distancias respondidas aquí (${Object.keys(SEG.dist).length})</summary>${Object.entries(SEG.dist).map(([k, v]) => { const [e, c, d] = k.split('|'); return `<div class="item" style="cursor:default"><span class="t">${esc(c)} y ${esc(e)}<small>${v === 'Sí' || v === '9,15 m o menos' ? 'Está' : 'No está'} a ${DTX[d]}</small></span><button class="btn sec" data-sdx="${esc(k)}" ${ro}>Quitar</button></div>`; }).join('')}</details>` : ''}`;
+}
+function segEjec({ M, pend }) {
+  const fx = FX(), hechas = SEG.acc.filter(x => x.hecho), ro = RO() ? 'disabled' : '';
+  if (!SEG.acc.length) return '<section class="box"><p>Aquí aparecen las acciones que aceptes en Plan.</p></section>';
+  return `${pend.map(({ x, o, S0 }) => `<section class="box acc"><span class="k">${SEGK[x.a.tipo]} · aceptada el ${fmt(x.fecha)}</span><h3>${esc(segTitulo(x.a))}</h3>
+      ${o ? segResuelve(segEf(M, S0, x.a, o)) : '<div class="av"><b>Revisar</b> La inspección o el plan cambió desde que la aceptaste y ya no se puede hacer así. Quítala del plan para buscar otra opción.</div>'}${segMovHtml(x.a, S0)}
+      ${o ? (() => { const av = segAvisos(M, S0, x.a, o); return av.length ? `<div class="av"><b>Antes de hacerlo</b><ul>${av.map(y => `<li>${esc(y)}</li>`).join('')}</ul></div>` : ''; })() : ''}
+      ${o && segAbre === x.id ? `<div class="dq">${x.a.movs.filter(m => m.a !== Seguimiento.RES).map(m => { const u = m.de === Seguimiento.COMPRA ? null : S0.at.get(m.de) || S0.res.find(y => y.uid === m.u); return `${u && u.cap ? '' : `<label>Capacidad del ${esc(m.de === Seguimiento.COMPRA ? tc(m.tipo) + ' nuevo' : m.u)}<select data-hc="${esc(m.u)}"><option value="">Elige la de la etiqueta</option>${fx.caps.map(c => `<option>${esc(c.n)}</option>`).join('')}</select></label>`}${u ? '' : `<label>Vigencia del nuevo<input type="date" data-hv="${esc(m.u)}"></label>`}`; }).join('')}
+          <label>Fecha en que se hizo<input type="date" id="hf" value="${today()}" max="${today()}"></label>
+          <div class="ph"><img id="hfi" hidden alt="Foto de la acción"><label>Tomar foto<input type="file" accept="image/*" id="hft"></label><span class="hint">Opcional</span></div>
+          <p class="err" id="herr"></p><div class="top"><button class="btn" data-shx="${x.id}">Guardar como hecho</button><button class="btn sec" data-shn>Cancelar</button></div></div>`
+        : `<div class="top"><button class="btn" data-sh="${x.id}" ${o ? ro : 'disabled'}>Marcar como hecho</button><button class="btn sec" data-sq0="${x.id}" ${ro}>Quitar del plan</button></div>`}</section>`).join('')}
+    ${hechas.length ? `<h3>Hechas (${hechas.length})</h3>` + hechas.slice().reverse().map(x => `<section class="box acc" style="border-color:var(--ok)"><span class="k">${SEGK[x.a.tipo]} · hecha el ${fmt(x.hecho.fecha)}</span><h3>✓ ${esc(segTitulo(x.a))}</h3>${segMovHtml(x.a, null)}${x.hecho.foto ? `<div class="ph"><img data-hfoto="${esc(x.hecho.foto)}" hidden alt="Foto de la acción"></div>` : ''}
+      <div class="top"><button class="btn sec" data-shu="${x.id}" ${segUltima(x) ? ro : 'disabled'}>Deshacer</button></div>${segUltima(x) ? '' : '<p class="hint">Otra acción posterior movió estos extintores: deshaz primero esa.</p>'}</section>`).join('') : ''}`;
+}
+const segToca = x => new Set([...x.a.movs.flatMap(m => [m.u, m.de, m.a]), ...(x.a.acercar ? [x.a.acercar.code] : [])].filter(c => c !== Seguimiento.RES && c !== Seguimiento.COMPRA));
+const segUltima = x => { const t = segToca(x); return !SEG.acc.some(y => y.hecho && y.hecho.ts > x.hecho.ts && [...segToca(y)].some(c => t.has(c))); };
+function segExt({ hoy }) {
+  const d = today(), us = [...hoy.at].filter(([, u]) => u).map(([c, u]) => ({ c, u })).concat(hoy.res.map(u => ({ c: Seguimiento.RES, u })));
+  const g = [['Vencidos', us.filter(x => x.u.vig && x.u.vig < d), x => 'Venció el ' + fmt(x.u.vig)], ['Vencen en 30 días o menos', us.filter(x => x.u.vig && x.u.vig >= d && x.u.vig <= addDays(d, 30)), x => 'Vence el ' + fmt(x.u.vig)],
+    ['Sin fecha de vigencia clara', us.filter(x => x.u.vigTxt), x => x.u.vigTxt], ['Hallazgos de estado físico y presión', us.filter(x => x.u.fis), x => x.u.fis]];
+  return `<p class="hint">Son hallazgos del extintor, no del lugar: se corrigen recargándolo o cambiándolo. Un vencido no debe esperar a que se mueva.</p>` + g.map(([n, l, f], i) => `<details ${i === 0 ? 'open' : ''}><summary>${n} (${l.length})</summary><div class="list">${l.sort((a, b) => (a.u.vig || '').localeCompare(b.u.vig || '')).map(x => `<div class="item" style="cursor:default"><span class="t"><b>${esc(lug(x.c))}</b> · ${esc(tc(x.u.tipo))}<small>${esc(areaDe(x.c))}${x.u.uid !== x.c && !x.u.nuevo ? ` · antes en ${esc(x.u.uid)}` : ''}</small>${esc(f(x))}</span></div>`).join('') || '<p class="hint">Ninguno.</p>'}</div></details>`).join('');
+}
+let hBlob = null;
+const segLimpia = p => ({ tipo: p.tipo, movs: p.movs, key: p.key, ...(p.nuevo ? { nuevo: p.nuevo } : {}), ...(p.acercar ? { acercar: p.acercar } : {}) });
+app.addEventListener('click', async ev => {
+  const b = ev.target.closest('button'); if (!b || view.v !== 'seg' || b.disabled || RO()) return;
+  const d = b.dataset, y = scrollY, fin = async (g = true) => { if (g) await segSave(); vSeg(); scrollTo(0, y); };
+  try {
+    if (d.sq) { const [i, j, si] = d.sq.split('|').map(Number), p = segCalc().P.pasos[i], q = segDist(p, segCalc().M.efecto(p.antes, p))[j], k = dKey(q);
+      if (si) SEG.conf[k] = today(); else if (q.dk === 'lugar') SEG.rech.push({ key: p.key, titulo: segTitulo(p), txt: 'No hay un punto libre a esa distancia.', ts: Date.now() }); else SEG.dist[k] = q.dk === 'B' ? 'Más de 15,25 m' : 'No';
+      if (si) { const c = segCache; await segSave(); segCache = c; vSeg(); scrollTo(0, y); } else await fin(); }
+    else if (d.sp) { const [j, si] = d.sp.split('|').map(Number), q = segCalc().ab.preg[j]; SEG.dist[dKey(q)] = q.k === 'B' ? (si ? '9,15 m o menos' : 'Más de 15,25 m') : si ? 'Sí' : 'No'; if (si) SEG.conf[dKey(q)] = today(); await fin(); }
+    else if (d.sac) { const p = segCalc().P.pasos[+d.sac]; SEG.acc.push({ id: Date.now().toString(36), a: segLimpia(p), fecha: today() }); await fin(); }
+    else if (d.srj) { segRech = segCalc().P.pasos[+d.srj].key; await fin(false); $('segmot')?.focus({ preventScroll: true }); }
+    else if (d.srn != null) { segRech = null; await fin(false); }
+    else if (d.srx) { const p = segCalc().P.pasos[+d.srx]; SEG.rech.push({ key: p.key, titulo: segTitulo(p), txt: $('segmot').value.trim(), ts: Date.now() }); segRech = null; await fin(); }
+    else if (d.sfix) { if (!SEG.fijos.includes(d.sfix)) SEG.fijos.push(d.sfix); segRech = null; await fin(); }
+    else if (d.srv) { SEG.rech.splice(+d.srv, 1); await fin(); }
+    else if (d.sfx) { SEG.fijos = SEG.fijos.filter(u => u !== d.sfx); await fin(); }
+    else if (d.sdx) { delete SEG.dist[d.sdx]; delete SEG.conf[d.sdx]; await fin(); }
+    else if (d.sq0) { SEG.acc = SEG.acc.filter(x => x.id !== d.sq0); await fin(); }
+    else if (d.sh) { segAbre = d.sh; hBlob = null; await fin(false); }
+    else if (d.shn != null) { segAbre = null; await fin(false); }
+    else if (d.shx) await segHecho(d.shx, fin);
+    else if (d.shu) { const x = SEG.acc.find(x => x.id === d.shu); if (x && segUltima(x)) { delete x.hecho; await fin(); } }
+  } catch (e) { console.error(e); const m = document.createElement('p'); m.className = 'err'; m.textContent = 'No se pudo guardar: ' + (e.message || e); b.after(m); }
+});
+async function segHecho(id, fin) {
+  const c = segCalc(), { x, o, S0 } = c.pend.find(p => p.x.id === id), err = t => { $('herr').textContent = t; }, f = $('hf').value;
+  if (!f || f > today()) return err('Revisa la fecha.');
+  const a = { ...x.a, movs: x.a.movs.map(m => { const cp = app.querySelector(`[data-hc="${CSS.escape(m.u)}"]`), v = app.querySelector(`[data-hv="${CSS.escape(m.u)}"]`); return { ...m, ...(m.a !== Seguimiento.RES && cp ? { cap: cp.value } : {}), ...(v ? { vig: v.value } : {}) }; }) };
+  if ([...app.querySelectorAll('[data-hc]')].some(s => !s.value)) return err('Elige la capacidad de la etiqueta.');
+  if ([...app.querySelectorAll('[data-hv]')].some(s => !s.value)) return err('Escribe la vigencia del extintor nuevo.');
+  // se aplica sobre lo que hay hoy: las otras aceptadas todavía no se han hecho
+  const o1 = c.M.efecto(c.hoy, a), o0 = c.M.efecto(c.hoy, x.a);
+  if (!o0) return err('Depende de otra acción aceptada: marca primero esa como hecha.');
+  if (!o1 || o1.clases < o0.clases || o1.propias.length < o0.propias.length) return err('Con esa capacidad algún lugar quedaría sin cubrir. No hagas el movimiento: quítalo del plan o usa otro extintor.');
+  const queda = {}, usa = a.movs.map(m => m.u), reserva = [];
+  for (const m of a.movs) if (m.de !== Seguimiento.RES && m.de !== Seguimiento.COMPRA) queda[m.de] = null;
+  for (const m of a.movs) if (m.a === Seguimiento.RES) { const u = o1.T.res.find(u => u.uid === m.u); reserva.push({ ...u, mov: false }); } else queda[m.a] = { ...o1.T.at.get(m.a), mov: false };
+  let foto = null; if (hBlob) { foto = `${CAMP.nombre}_seg_${id}_${Date.now()}`; await putFoto(foto, hBlob); hBlob = null; }
+  x.hecho = { fecha: f, ts: Date.now(), queda, reserva, usa, foto }; segAbre = null; await fin();
+}
+app.addEventListener('change', async ev => { if (ev.target.dataset.hc && $('herr')) $('herr').textContent = ''; if (ev.target.id !== 'hft' || !ev.target.files[0]) return;
+  try { hBlob = await compress(ev.target.files[0]); $('hfi').src = URL.createObjectURL(hBlob); $('hfi').hidden = false; } catch { $('herr').textContent = 'No se pudo leer la foto.'; } });
+// fotos de lo ya hecho
+new MutationObserver(() => app.querySelectorAll('img[data-hfoto]').forEach(async im => { const k = im.dataset.hfoto; delete im.dataset.hfoto; const b = await getFoto(k); if (b) { im.src = URL.createObjectURL(b); im.hidden = false; } })).observe(app, { childList: true, subtree: true });
+async function segHoja() {
+  const c = segCalc(), rows = [], txt = (a, S) => a.tipo === 'acercar' ? `${a.acercar.code}: pasa a un punto a 9,15 m o menos del riesgo clase B, en el mismo lugar.`
+    : filasMov(a, S).map(f => `${lug(f.c)}: ${f.hoy ? tc(f.hoy.tipo) : 'sin extintor'} → ${f.queda ? tc(f.queda.tipo) + ' (' + deDonde(f.queda) + ')' : 'queda sin extintor'}`).join('. ') + '.' + a.movs.filter(m => m.a === Seguimiento.RES).map(m => ` El ${tc(m.tipo)} del ${m.de} queda en reserva.`).join('');
+  const fila = (est, a, S, o, x) => { const ef = o ? segEf(c.M, S, a, o) : null, pr = ef ? ef.resuelve.filter(y => y.propio).map(y => y.e) : [], ap = ef ? ef.resuelve.filter(y => !y.propio).map(y => y.e) : [];
+    rows.push([rows.length + 1, est, SEGK[a.tipo], segTitulo(a), txt(a, S), ef ? ef.resuelve.length : '', pr.join('; '), ap.join('; '), ef ? segRazon(a, ef) : '', o && est !== 'Hecha' ? segAvisos(c.M, S, a, o).join(' ') : '', a.movs.some(m => m.de === Seguimiento.COMPRA) ? 'Sí' : 'No', x && x.hecho ? fmt(x.hecho.fecha) : '', x && x.hecho && x.hecho.foto ? segFotoRuta(x) : '']); };
+  let S = Seguimiento.estadoInicial(c.regs); const hechas = SEG.acc.filter(x => x.hecho).sort((a, b) => a.hecho.ts - b.hecho.ts);
+  for (const x of hechas) { const o = c.M.efecto(S, x.a); fila('Hecha', x.a, S, o, x); if (o) S = o.T; }
+  for (const p of c.pend) fila(p.o ? 'Aceptada' : 'Por revisar', p.x.a, p.S0, p.o);
+  for (const p of c.P.pasos) fila('Propuesta', p, p.antes, c.M.efecto(p.antes, p));
+  for (const r of SEG.rech) rows.push([rows.length + 1, 'Rechazada', '', r.titulo, '', '', '', '', r.txt || '', '', '', '', '']);
+  const N = FX().edif.length;
+  return { name: 'Plan de Seguimiento', title: 'PLAN DE SEGUIMIENTO (calculado por la app)', note: `Edificaciones cubiertas: ${c.M.cuenta(c.hoy).OK} de ${N} hoy, ${c.M.cuenta(c.acep).OK} con lo aceptado y ${c.M.cuenta(c.P.S).OK} con todo el plan. Es una hoja aparte: no cambia lo inspeccionado.`,
+    header: ['Nº', 'Estado', 'Tipo de acción', 'Acción', 'Movimientos', 'Edificaciones que resuelve', 'Quedan con extintor propio', 'Quedan con apoyo', 'Razón', 'Verificar antes', '¿Compra?', 'Fecha en que se hizo', 'Foto'], rows, widths: [6, 13, 16, 38, 60, 14, 34, 34, 45, 55, 10, 13, 30] };
+}
+
+/* ---------- apoyos guardados en la app que difieren del Excel cargado ---------- */
+function apDif() {
+  const fx = FX(); if (!fx || !CAMP) return [];
+  const t = l => l.map(a => a.code + '|' + (a.a || '') + '|' + (a.b || '') + '|' + (a.k || '')).sort().join(';');
+  return fx.edif.map((ed, i) => { const r = rrecs.get('ap|' + ed.nombre); if (!r || !r.ap) return null;
+    const x = Reglas.apoyosFijos(fx, ed.nombre), dif = t(r.ap.apoyos) !== t(x), a = recOf(i).res, b = recOf(i, null).res;
+    return dif || a !== b ? { ed, i, r, mio: r.ap.apoyos, ex: x, a, b } : null; }).filter(Boolean);
+}
+function paintApDif(msg = '') {
+  const box = $('apdif'); if (!box) return; const l = RO() ? [] : apDif();
+  const ds = x => [x.a && (x.a === 'Sí' ? 'A a 22,7 m o menos' : 'A a más de 22,7 m'), x.b && 'B: ' + x.b.toLowerCase(), x.k && (x.k === 'Sí' ? 'K a 9,15 m o menos' : 'K a más de 9,15 m')].filter(Boolean).join(', ');
+  const tApo = q => q.length ? q.map(a => esc(a.code) + (ds(a) ? ` (${esc(ds(a))})` : '')).join('; ') : 'ninguno';
+  box.innerHTML = (msg ? `<p class="hint"><b>${esc(msg)}</b></p>` : '') + (l.length ? `<div class="av"><b>${l.length} ${l.length === 1 ? 'edificación tiene' : 'edificaciones tienen'} en este equipo apoyos distintos a los del Excel cargado.</b><br>Mientras no elijas, valen los de este equipo. Marca en cuáles quieres usar los del Excel.</div>
+    ${l.map((x, j) => `<label class="ck" style="align-items:flex-start;border-top:1px solid var(--line);padding:8px 0"><input type="checkbox" data-apx="${esc(x.ed.nombre)}"><span><b>${esc(x.ed.nombre)}</b><br><small>En este equipo: ${tApo(x.mio)}. Recorrido: ${esc(x.a)}.<br>En el Excel: ${tApo(x.ex)}. Recorrido: ${esc(x.b)}.</small></span></label>`).join('')}
+    <div class="top"><button type="button" class="btn sec" id="apxall">Marcar todas</button><button type="button" class="btn" id="apxgo">Usar los del Excel en las marcadas</button></div>` : '');
+  if (!l.length) return;
+  $('apxall').onclick = () => box.querySelectorAll('[data-apx]').forEach(c => { c.checked = true; });
+  $('apxgo').onclick = async () => {
+    const m = [...box.querySelectorAll('[data-apx]:checked')].map(c => c.dataset.apx); if (!m.length) return;
+    for (const n of m) { const r = rrecs.get('ap|' + n), x = { ...r, ap: null, apAntes: r.ap, ts: Date.now() }; // lo anterior queda guardado en apAntes
+      await tx('insp', 'readwrite', s => s.put(x, CAMP.nombre + '|rec|' + x.key)); rrecs.set(x.key, x); }
+    segCache = null; apd = new Map(); paintApDif(`Listo: ${m.length} ${m.length === 1 ? 'edificación usa' : 'edificaciones usan'} los apoyos del Excel.`);
+  };
+}
 
 /* ---------- arranque ---------- */
 async function start() {

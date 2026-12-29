@@ -202,6 +202,57 @@
     }
     return n;
   }
+
+  // Quita la fórmula HYPERLINK de las celdas que no tienen foto: Excel trata como vínculo toda celda cuya fórmula
+  // contiene HYPERLINK, aunque muestre solo el texto. Queda solo donde hay una ruta de foto cargada.
+  async function stripLinks(zip, wbDoc, rels, parse, ser, regPath) {
+    let shared = [];
+    if (zip.file('xl/sharedStrings.xml')) { const ss = await parse('xl/sharedStrings.xml');
+      shared = Array.from(ss.getElementsByTagNameNS('*', 'si')).map(si => Array.from(si.getElementsByTagNameNS('*', 't')).map(t => t.textContent).join('')); }
+    const valOf = (c, ns) => { const t = c.getAttribute('t'), v = c.getElementsByTagNameNS(ns, 'v')[0];
+      if (t === 's') return v ? shared[+v.textContent] || '' : ''; if (t === 'inlineStr') return c.textContent; return v ? v.textContent : ''; };
+    const reg = await parse(regPath), rns = reg.documentElement.namespaceURI, regCells = new Map();
+    for (const c of Array.from(reg.getElementsByTagNameNS(rns, 'c'))) if (!c.getElementsByTagNameNS(rns, 'f')[0]) regCells.set(c.getAttribute('r'), valOf(c, rns));
+    const idx = new Map();
+    const find = (col, key) => { if (!idx.has(col)) { const m = new Map(); for (const [r, v] of regCells) { const cc = refCol(r); if (cc === col && v !== '') m.set(String(v).trim(), r.slice(cc.length)); } idx.set(col, m); } return idx.get(col).get(String(key).trim()); };
+    const ONE = /^INDEX\(REGISTRO!\$?([A-Z]+)\$?8:\$?[A-Z]+\$?\d+,\s*MATCH\(\$?([A-Z]+)\$?(\d+),\s*REGISTRO!\$?([A-Z]+)\$?8:\$?[A-Z]+\$?\d+,\s*0\)\)$/;
+    const args = (f, i) => { const out = []; let d = 0, q = false, st = i;
+      for (let j = i; j < f.length; j++) { const ch = f[j]; if (ch === '"') q = !q; if (q) continue;
+        if (ch === '(') d++; else if (ch === ')') { if (!d) { out.push(f.slice(st, j)); return { out, end: j }; } d--; } else if (ch === ',' && !d) { out.push(f.slice(st, j)); st = j + 1; } }
+      return null; };
+    const relMap = {}; for (const r of Array.from(rels.getElementsByTagNameNS('*', 'Relationship'))) relMap[r.getAttribute('Id')] = r.getAttribute('Target');
+    let n = 0;
+    for (const sh of Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet'))) {
+      const t = relMap[sh.getAttributeNS(NS_R, 'id') || sh.getAttribute('r:id')]; if (!t) continue;
+      const path = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '');
+      if (!zip.file(path)) continue;
+      const isReg = path === regPath, doc = isReg ? reg : await parse(path), ns = doc.documentElement.namespaceURI;
+      const cells = Array.from(doc.getElementsByTagNameNS(ns, 'c')), own = new Map();
+      let changed = false;
+      for (const c of cells) {
+        const fe = c.getElementsByTagNameNS(ns, 'f')[0]; if (!fe || !fe.textContent.includes('HYPERLINK(')) continue;
+        if (!own.size) for (const x of cells) own.set(x.getAttribute('r'), valOf(x, ns));
+        let f = fe.textContent, i;
+        while ((i = f.indexOf('HYPERLINK(')) >= 0) {
+          const a = args(f, i + 10); if (!a || a.out.length < 1) break;
+          const p = a.out[0].trim(); let foto = '';
+          const m = ONE.exec(p);
+          if (m) { const key = own.get(m[2] + m[3]) ?? '', rr = key !== '' && find(m[4], key); foto = rr ? regCells.get(m[1] + rr) || '' : ''; }
+          else if (isReg && /^\$?[A-Z]+\$?\d+$/.test(p)) foto = regCells.get(p.replace(/\$/g, '')) || '';
+          else break;                          // no se sabe a qué apunta: se deja igual
+          if (foto) { f = f.slice(0, i) + '\u0000' + f.slice(i + 9); continue; }   // con foto: se conserva
+          f = f.slice(0, i) + (a.out[1] != null ? a.out[1].trim() : '""') + f.slice(a.end + 1);
+        }
+        f = f.replace(/\u0000/g, 'HYPERLINK');
+        if (f !== fe.textContent) {
+          fe.textContent = f; changed = true; n++;
+        }
+      }
+      if (changed) zip.file(path, ser(doc));
+    }
+    return n;
+  }
+
   async function fitRows(zip, wbDoc, rels, parse, ser, regPath) {
     const st = await stylesDoc(zip, parse); if (!st) return;
     const sns = st.documentElement.namespaceURI;
@@ -510,8 +561,12 @@
     }
     if (ctDoc) { zip.file('[Content_Types].xml', ser(ctDoc)); zip.file('xl/_rels/workbook.xml.rels', ser(rels)); }
 
+    // vínculo solo donde hay foto
+    // (no en la base que se guarda al empezar: ahí se conservan las fórmulas para las siguientes descargas)
+    if (!opts.clearAll) await stripLinks(zip, wbDoc, rels, parse, ser, path);
+
     // alto de filas para que todo el texto se lea sin ensanchar columnas
-    await fitRows(zip, wbDoc, rels, parse, ser, path);
+    if (!opts.clearAll) await fitRows(zip, wbDoc, rels, parse, ser, path);
 
     // que Excel recalcule todo al abrir
     let calc = wbDoc.getElementsByTagNameNS('*', 'calcPr')[0];

@@ -95,6 +95,7 @@
       const ic = str(I.get('A' + r)) === code ? r : null;
       const fijoF = ic && I.f('I' + r), fijoV = ic ? str(I.get('I' + r)) : '';
       ubic[code] = { nombre: str(U.get('B' + r)), grupo: str(U.get('D' + r)), clases: str(U.get('E' + r)), minA: +U.get('F' + r) || 0, minB: +U.get('G' + r) || 0,
+        minK: /K/i.test(str(U.get('H5'))) ? +String(U.get('H' + r)).replace(',', '.') || 0 : 0,
         req: ic ? str(I.get('D' + r)) : '', edif: ic ? str(I.get('L' + r)) : '', fijo: ic && !fijoF && fijoV ? fijoV : '',
         tipo0: ic ? (str(I.get('M' + r)).toLowerCase() === 'sí' && /NO HAY EXTINTOR/i.test(str(I.get('M5'))) ? NOEXT : str(I.get('E' + r))) : '', cap0: ic ? str(I.get('F' + r)) : '' };
     }
@@ -110,7 +111,7 @@
         else if (/IF\(TRUE,"Sin cubrir"/.test(f)) resp[k] = true;
       });
       edif.push({ nombre, code: str(E.get('B' + r)), zona: str(E.get('C' + r)), clases: str(E.get('F' + r)), minA: +E.get('G' + r) || 0, minB9: +E.get('H' + r) || 0, minB15: +E.get('I' + r) || 0,
-        dato: str(E.get('N' + r)), distC: str(E.get('P' + r)), resp });
+        dato: str(E.get('N' + r)), distC: str(E.get('P' + r)), resp, minK: /K/i.test(str(E.get('Q5'))) ? +String(E.get('Q' + r)).replace(',', '.') || 0 : 0 });
     }
     // Pares edificación y ubicación (propios y apoyos)
     const pares = [];
@@ -126,7 +127,7 @@
   /* ---------- cálculo ---------- */
   const capOf = (fx, n) => fx.caps.find(c => c.n === n) || null;
   // Capacidad leída: unidades A, B y K ('' si no hay número)
-  function units(fx, cap) { const c = cap ? capOf(fx, cap) : null; return c ? { a: c.a, b: c.b, k: c.k } : { a: '', b: '', k: '' }; }
+  function units(fx, cap) { const c = cap ? capOf(fx, capCanon(fx, cap)) : null; return c ? { a: c.a, b: c.b, k: c.k } : { a: '', b: '', k: '' }; }
   // Clases que cubre un tipo; el agente limpio cubre clase A solo si su capacidad trae unidades A
   function cubreOf(fx, tipo, cap) {
     const K = fx.cubre[tipo] || '';
@@ -162,7 +163,7 @@
     }
     const un = units(fx, cap), J = cubreOf(fx, tipo, cap);
     if (un.a !== '' && mismatch(fx, tipo, cap)) return { res: 'Pendiente', txt: '', falta: 'El tipo y la capacidad no coinciden: revisar la etiqueta.' };
-    if ((has(J, 'A') && un.a !== '' && +un.a < u.minA) || (has(J, 'B') && un.b !== '' && +un.b < u.minB))
+    if ((has(J, 'A') && un.a !== '' && +un.a < u.minA) || (has(J, 'B') && un.b !== '' && +un.b < u.minB) || (has(J, 'K') && u.minK && un.k !== '' && +un.k.replace(',', '.') < u.minK))
       return { res: 'Hallazgo', txt: 'La capacidad ' + cap + ' no llega al mínimo.' + req, falta: '' };
     return { res: 'OK', txt: '', falta: un.a === '' ? 'Capacidad: sin dato. Se evaluó solo el tipo.' : '' };
   }
@@ -215,6 +216,7 @@
     if (!has(J, 'K')) return '[no cubre esa clase]';
     if (p.k === 'No') return '[queda a más de 9,15 m]';
     if (!p.k) return '{falta la distancia}';
+    if (ed.minK && un.k !== '' && +un.k.replace(',', '.') < ed.minK) return '[la capacidad no alcanza]';
     return 'Sí';
   }
 
@@ -292,6 +294,8 @@
     return ed.distC === 'La de clase B' ? 'la misma de clase B: 9,15 m o menos' : '22,7 m o menos caminando';
   }
 
-  const api = { canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
+  // Capacidad guardada -> una de la lista ('Clase K' de versiones anteriores pasa a «Sin número o no se lee»)
+  const capCanon = (fx, c) => { c = str(c); if (!c || fx.caps.some(x => x.n === c)) return c; const sn = fx.caps.find(x => /^Sin n/i.test(x.n)); return sn ? sn.n : ''; };
+  const api = { capCanon, canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Reglas = api;
 })(typeof self !== 'undefined' ? self : this);

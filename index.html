@@ -247,7 +247,7 @@ function recBox(i) {
 }
 function paintRecBoxes() {
   if (!FX()) return;
-  insOverride = view.v === 'form' && draft ? { code: BYID.get(draft.id).code, ins: draft.tipo ? { tipo: draft.tipo, cap: draft.cap || '' } : null } : null;
+  insOverride = view.v === 'form' && draft ? { code: BYID.get(draft.id).code, ins: { tipo: draft.tipo || '', cap: draft.cap || '' } } : null;
   try { app.querySelectorAll('[data-recbox]').forEach(b => { b.innerHTML = recBox(+b.dataset.recbox); }); }
   finally { insOverride = null; }
   if (RO()) app.querySelectorAll('[data-recbox] input, [data-recbox] select, [data-recbox] button').forEach(x => x.disabled = true);
@@ -367,7 +367,7 @@ const SLOTS = ['ID', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'];
 function newDraft(id) {
   const r = recs.get(id);
   if (r && r.tipo === NOEXT) return { id, fecha: today(), v: VARS.map(() => ({ ok: null, txt: '' })), vig: { date: '', txt: '' }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha, tipo: r.tipo, cap: '' };
-  return r ? { id, fecha: today(), v: r.v.map(x => ({ ...x })), vig: { ...r.vig }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha, tipo: FX() ? Reglas.canon(FX(), r.tipo) : r.tipo || '', cap: r.cap || '' }
+  return r ? { id, fecha: today(), v: r.v.map(x => ({ ...x })), vig: { ...r.vig }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha, tipo: FX() ? Reglas.canon(FX(), r.tipo) : r.tipo || '', cap: FX() ? Reglas.capCanon(FX(), r.cap) : r.cap || '' }
            : { id, fecha: today(), v: VARS.map(() => ({ ok: null, txt: '' })), vig: { date: '', txt: '' }, obs: '', fotos: {}, blobs: {}, tipo: '', cap: '' };
 }
 async function srcOf(slot) {

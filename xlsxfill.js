@@ -2,12 +2,30 @@
 // directamente para no perder formatos, fórmulas ni hojas.
 (function (root) {
   const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-  const COLS = { fecha: 'I', v: ['J', 'K', 'L', 'M', 'N'], vig: 'O', obs: 'Q', fotoId: 'R', fotos: ['S', 'T', 'U', 'V', 'W', 'X'] };
-  // Recorrido (hallazgos generales): clave en Z, fecha en AF, resultado en AG, ruta de foto en AH
-  const REC = { key: 'Z', fecha: 'AF', val: 'AG', foto: 'AH' };
-  // Tipo instalado y capacidad de la etiqueta (Selección automática)
-  const TIPO = { tipo: 'AJ', cap: 'AK' };
   const colName = n => { let s = ''; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - m - 1) / 26; } return s; };
+  const COLS0 = { fecha: 'I', v: ['J', 'K', 'L', 'M', 'N'], vig: 'O', obs: 'Q', fotoId: 'R', fotos: ['S', 'T', 'U', 'V', 'W', 'X'] };
+  // Recorrido (hallazgos generales): clave en Z, fecha en AF, resultado en AG, ruta de foto en AH
+  const REC0 = { key: 'Z', code: 'AA', zone: 'AB', bn: 'AD', name: 'AE', fecha: 'AF', val: 'AG', foto: 'AH' };
+  // Tipo instalado y capacidad de la etiqueta (Selección automática)
+  const TIPO0 = { tipo: 'AJ', cap: 'AK' };
+  // Columnas de REGISTRO según los encabezados de la fila 7 (las versiones viejas del Excel usan las de arriba)
+  let COLS = COLS0, REC = REC0, TIPO = TIPO0, TIPO_IN = false;
+  function layout(head) {
+    const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    const cols = Object.entries(head).map(([c, t]) => [c, norm(t)]).sort((a, b) => colNum(a[0]) - colNum(b[0]));
+    const find = (re, after) => { const x = cols.find(([c, t]) => re.test(t) && (!after || colNum(c) > colNum(after))); return x ? x[0] : null; };
+    const key = find(/^CLAVE$/);
+    const c = { fecha: find(/^FECHA INSPECCION/), v: [/^1\. UBICACION/, /^2\. ALTURA/, /^3\. SELECCION/, /^4\. MARCACION/, /^5\. ESTADO FISICO/].map(r => find(r)),
+      vig: find(/^6\. VIGENCIA/), obs: find(/^OBSERVACIONES/), fotoId: find(/^RUTA FOTO ID/), fotos: [1, 2, 3, 4, 5, 6].map(n => find(new RegExp('^RUTA FOTO V' + n + '$'))) };
+    COLS = c.fecha && c.v.every(Boolean) && c.vig && c.obs && c.fotoId && c.fotos.every(Boolean) && (!key || colNum(c.fecha) < colNum(key)) ? c : COLS0;
+    if (key) { const k = colNum(key);
+      REC = { key, code: colName(k + 1), zone: colName(k + 2), bn: colName(k + 4), name: colName(k + 5), fecha: find(/^FECHA INSPECCION/, key) || colName(k + 6), val: find(/^7\. RECORRIDO/) || colName(k + 7), foto: find(/^RUTA FOTO RECORRIDO/) || colName(k + 8) };
+    } else REC = REC0;
+    const t = find(/^TIPO INSTALADO/), cp = find(/^CAPACIDAD/);
+    TIPO = t && cp ? { tipo: t, cap: cp } : TIPO0;
+    TIPO_IN = !!(t && cp && (!key || colNum(t) < colNum(key)));
+  }
+  const headOf = (cells, val) => { const h = {}; for (const c of cells) { const v = val(c); if (v != null && v !== '') h[refCol(c.getAttribute('r'))] = v; } return h; };
   const xesc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
   // Hoja simple de solo valores (para el detalle de Selección y Recorrido)
   function sheetXml(sh) {
@@ -48,7 +66,7 @@
       dxfs.appendChild(c); dxfs.setAttribute('count', String(list().length)); twin.set(i, list().length - 1); return list().length - 1; };
     let U = -1, UB = -1;
     const dU = () => U >= 0 ? U : (U = addDxf('<font><u val="single"/></font>'));
-    const dUB = () => UB >= 0 ? UB : (UB = addDxf('<font><u val="single"/><color rgb="FF0563C1"/></font>'));
+    const dU_B = () => UB >= 0 ? UB : (UB = addDxf('<font><u val="single"/><color rgb="FF0563C1"/></font>'));
     let touched = false;
     const relMap = {}; for (const r of Array.from(rels.getElementsByTagNameNS('*', 'Relationship'))) relMap[r.getAttribute('Id')] = r.getAttribute('Target');
     // primer argumento de HYPERLINK( ... ) en una fórmula
@@ -74,8 +92,9 @@
       const cellsOf = sq => { const m = /^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(sq.split(' ')[0]); if (!m) return [];
         const out = [], c1 = colNum(m[1]), c2 = colNum(m[3] || m[1]); for (let r = +m[2]; r <= +(m[4] || m[2]); r++) for (let c = c1; c <= c2; c++) out.push(colName(c) + r); return out; };
       if (isReg) {
-        rule('J8:N400', 'AND(J8<>"",S8<>"")', dU); rule('AG8:AG400', 'AND(AG8<>"",AH8<>"")', dU);
-        rule('O8:O400', 'AND(O8<>"",X8<>"")', dUB); rule('H8:H400', '$R8<>""', dUB);
+        const v0 = COLS.v[0], v4 = COLS.v[4], p0 = COLS.fotos[0];
+        rule(`${v0}8:${v4}400`, `AND(${v0}8<>"",${p0}8<>"")`, dU); rule(`${REC.val}8:${REC.val}400`, `AND(${REC.val}8<>"",${REC.foto}8<>"")`, dU);
+        rule(`${COLS.vig}8:${COLS.vig}400`, `AND(${COLS.vig}8<>"",${COLS.fotos[5]}8<>"")`, dU_B()); rule('H8:H400', `$${COLS.fotoId}8<>""`, dU_B());
       } else {
         for (const cf of cfs) {
           const sq = cf.getAttribute('sqref') || '', top = sq.split(' ')[0].split(':')[0];
@@ -95,7 +114,7 @@
         for (const [col, cells] of byCol) {
           cells.sort((a, b) => a.row - b.row);
           let run = [cells[0]];
-          const flush = () => { const a = hlArg(run[0].f); if (a) rule(run.length > 1 ? `${col}${run[0].row}:${col}${run[run.length - 1].row}` : col + run[0].row, `${a}<>""`, dUB); };
+          const flush = () => { const a = hlArg(run[0].f); if (a) rule(run.length > 1 ? `${col}${run[0].row}:${col}${run[run.length - 1].row}` : col + run[0].row, `${a}<>""`, dU_B); };
           for (const c of cells.slice(1)) { const prev = run[run.length - 1];
             if (c.row === prev.row + 1 && c.f.replace(/\d+/g, '#') === prev.f.replace(/\d+/g, '#')) run.push(c); else { flush(); run = [c]; } }
           flush();
@@ -164,6 +183,7 @@
       if (c.getAttribute('t') === 'inlineStr') return c.textContent;
       return v ? v.textContent : null;
     };
+    layout(rows.get(7) ? headOf(Array.from(rows.get(7).getElementsByTagNameNS(ns, 'c')), readVal) : {});
     // mapa ID -> fila
     const idRow = new Map();
     for (const [n, row] of rows) {
@@ -276,7 +296,7 @@
       putL(row, REC.val, r.ok ? 'OK' : (r.txt || ''), r.ok ? null : r.foto);
       put(row, REC.foto, !r.ok && r.foto ? r.foto : null);
     }
-    if (opts.tipos && rows.get(7)) { put(rows.get(7), TIPO.tipo, 'TIPO INSTALADO'); put(rows.get(7), TIPO.cap, 'CAPACIDAD EN LA ETIQUETA'); }
+    if (opts.tipos && rows.get(7) && !TIPO_IN) { put(rows.get(7), TIPO.tipo, 'TIPO INSTALADO'); put(rows.get(7), TIPO.cap, 'CAPACIDAD EN LA ETIQUETA'); }
     if (hls && !hls.getElementsByTagNameNS(ns, 'hyperlink').length) { hls.parentNode.removeChild(hls); hls = null; }
     zip.file(path, ser(doc));
     if (linksTouched || hadRels) {
@@ -367,12 +387,16 @@
       return v ? +v.textContent : null;
     };
     const ext = [], zones = {}, rec = [];
+    const r7 = Array.from(doc.getElementsByTagNameNS('*', 'row')).find(r => +r.getAttribute('r') === 7);
+    layout(r7 ? headOf(Array.from(r7.getElementsByTagNameNS('*', 'c')), val) : {});
     for (const row of Array.from(doc.getElementsByTagNameNS('*', 'row'))) {
       if (+row.getAttribute('r') < 8) continue;
       const o = {};
-      for (const c of Array.from(row.getElementsByTagNameNS('*', 'c'))) { const col = refCol(c.getAttribute('r')); if (['A','B','C','D','E','F','G','Z','AA','AB','AD','AE'].includes(col)) o[col] = val(c); }
-      if (o.Z != null && String(o.Z).trim() && typeof o.AB === 'number')
-        rec.push({ key: String(o.Z).trim(), code: String(o.AA ?? '').trim(), zone: o.AB, bn: o.AD === '' || o.AD == null ? '' : o.AD, name: String(o.AE ?? '').trim() });
+      const want = ['A', 'B', 'C', 'D', 'E', 'F', 'G', REC.key, REC.code, REC.zone, REC.bn, REC.name];
+      for (const c of Array.from(row.getElementsByTagNameNS('*', 'c'))) { const col = refCol(c.getAttribute('r')); if (want.includes(col)) o[col] = val(c); }
+      const K = o[REC.key], Z = o[REC.zone], BN = o[REC.bn];
+      if (K != null && String(K).trim() && typeof Z === 'number')
+        rec.push({ key: String(K).trim(), code: String(o[REC.code] ?? '').trim(), zone: Z, bn: BN === '' || BN == null ? '' : BN, name: String(o[REC.name] ?? '').trim() });
       if (typeof o.A !== 'number' || !o.G) continue;
       const bn = typeof o.D === 'number' ? o.D : String(o.D ?? 'X').trim();
       ext.push({ id: o.A, zone: +o.B, bn, area: String(o.E ?? '').trim(), num: o.F, code: String(o.G).trim() });

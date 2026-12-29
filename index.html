@@ -392,10 +392,10 @@ function vForm() {
       <select id="tipo">${opt(Reglas.lista(fx), draft.tipo === NOEXT ? '' : draft.tipo, 'Tipo de extintor: elige')}</select>
       <select id="cap">${opt(fx.caps.map(c => c.n), draft.cap, 'Capacidad (clasificación de la etiqueta): elige')}</select></section>` : ''}
     ${VARS.map((n, i) => auto && i === 2 ? `<section class="box" id="var2"><h3>3. Selección</h3><p class="hint">Se califica sola con el tipo y la capacidad${u.req ? ', frente a lo que se requiere: ' + esc(u.req) : ''}.</p>
-      <div id="selres" class="res"></div><div data-hz="2" hidden><p class="hint" style="margin-top:8px">Foto del hallazgo (opcional).</p>${photoUI('V3', 'del hallazgo')}</div></section>`
+      <div id="selres" class="res"></div><div data-hz="2" hidden></div></section>`
       : `<section class="box" id="var${i}"><h3>${i + 1}. ${n}</h3><p class="hint">${HINTS[i]}</p>
       <div class="seg"><button type="button" class="okb" data-ok="${i}">OK</button><button type="button" class="hb" data-hall="${i}">Hallazgo</button></div>
-      <div data-hz="${i}" hidden><textarea id="t${i}" maxlength="250" placeholder="Describe el hallazgo">${esc(draft.v[i].txt)}</textarea>${photoUI('V' + (i + 1), 'del hallazgo')}</div></section>`).join('')}
+      <div data-hz="${i}" hidden><textarea id="t${i}" maxlength="250" placeholder="Describe el hallazgo">${esc(draft.v[i].txt)}</textarea>${i === 2 ? '' : photoUI('V' + (i + 1), 'del hallazgo')}</div></section>`).join('')}
     <section class="box" id="vigbox"><h3>6. Vigencia</h3><p class="hint">Fecha de mantenimiento que indica la etiqueta. Si no hay etiqueta o no se puede leer, marca Hallazgo.</p>
       <div class="seg"><button type="button" class="okb" data-vm="fecha">Fecha</button><button type="button" class="hb" data-vm="hall">Hallazgo</button></div>
       <div data-vz="fecha"><input type="date" id="vdate" value="${esc(draft.vig.date || '')}"></div>
@@ -655,11 +655,11 @@ function localRecItems() {
 /* ---------- exportar ---------- */
 const recPaths = (r, code, zone) => {
   const dir = `Fotos/Zona ${pad(zone)}/`, p = {};
-  for (const s of Object.keys(r.fotos || {})) p[s] = `${dir}${code}_${s}.jpg`;
+  for (const s of Object.keys(r.fotos || {})) if (s !== 'V3') p[s] = `${dir}${code}_${s}.jpg`; // Selección no lleva foto
   return p;
 };
 const toFill = x => ({ id: x.id, fecha: x.fecha, obs: x.obs, fotoId: x.paths.ID || null, tipo: x.tipo || '', cap: x.cap || '',
-  v: effV(x).map((y, i) => ({ ok: y.ok, txt: y.txt, foto: y.ok ? null : x.paths['V' + (i + 1)] || null })),
+  v: effV(x).map((y, i) => ({ ok: y.ok, txt: y.txt, foto: y.ok || i === 2 ? null : x.paths['V' + (i + 1)] || null })),
   vig: { date: x.vig.date || null, txt: x.vig.txt || null, foto: x.paths.V6 || null } });
 const doneRecs = () => [...recs.values()].filter(r => BYID.has(r.id) && estado(r) !== 'INCOMPLETO');
 function localItems() {
@@ -728,7 +728,7 @@ async function build(items, base, withFotos, msg, ritems = [], aitems = []) {
     registros: items.map(({ get, ...x }) => x), recorrido: ritems.map(({ get, ...x }) => x), apoyos: aitems }, null, 1));
   let ok = 0, fail = 0;
   if (withFotos) {
-    const all = [...items, ...ritems].flatMap(x => Object.entries(x.paths).map(([s, p]) => ({ x, s, p })));
+    const all = [...items, ...ritems].flatMap(x => Object.entries(x.paths).filter(([s]) => s !== 'V3').map(([s, p]) => ({ x, s, p })));
     for (const [i, f] of all.entries()) {
       msg.textContent = `Agregando fotos ${i + 1} de ${all.length}…`;
       const b = await f.x.get(f.s).catch(() => null);

@@ -140,19 +140,19 @@ const FX = () => (CAMP && CAMP.reglas) || null;
 const BYCODE = new Map();
 const NOEXT = Reglas.NOEXT, NOEXT_TXT = 'No hay extintor en la ubicación.';
 const selV = s => s.res === 'Hallazgo' ? { ok: false, txt: s.txt } : s.res === 'Pendiente' ? { ok: false, txt: 'Pendiente: ' + (s.falta || 'falta un dato.') } : { ok: true, txt: '' };
-const selOf = (code, tipo, cap) => Reglas.seleccion(FX(), code, tipo ? { tipo, cap: cap || '' } : null);
+const selOf = (code, tipo, cap, insp) => Reglas.seleccion(FX(), code, tipo || insp ? { tipo: tipo || '', cap: cap || '' } : null);
 function effV(r) {
   const fx = FX(), e = r && BYID.get(r.id);
-  if (!r || !fx || !r.tipo || !e || !fx.ubic[e.code]) return r && r.v;
+  if (!r || !fx || !e || !fx.ubic[e.code] || !r.v) return r && r.v;
   const v = r.v.map(x => ({ ...x }));
-  if (v[2]) v[2] = { ...v[2], ...selV(selOf(e.code, r.tipo, r.cap)) };
+  if (v[2]) v[2] = { ...v[2], ...selV(selOf(e.code, Reglas.canon(fx, r.tipo), r.cap, true)) };
   return v;
 }
 let insOverride = null;
 const insOf = code => {
   if (insOverride && insOverride.code === code) return insOverride.ins;
   const e = BYCODE.get(code), r = e && recs.get(e.id);
-  return r && r.tipo && estado(r) !== 'INCOMPLETO' ? { tipo: r.tipo, cap: r.cap || '' } : null;
+  return r && estado(r) !== 'INCOMPLETO' ? { tipo: Reglas.canon(FX(), r.tipo), cap: r.cap || '' } : null;
 };
 let EDIDX = null;
 function edIndex() {
@@ -367,7 +367,7 @@ const SLOTS = ['ID', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'];
 function newDraft(id) {
   const r = recs.get(id);
   if (r && r.tipo === NOEXT) return { id, fecha: today(), v: VARS.map(() => ({ ok: null, txt: '' })), vig: { date: '', txt: '' }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha, tipo: r.tipo, cap: '' };
-  return r ? { id, fecha: today(), v: r.v.map(x => ({ ...x })), vig: { ...r.vig }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha, tipo: r.tipo || '', cap: r.cap || '' }
+  return r ? { id, fecha: today(), v: r.v.map(x => ({ ...x })), vig: { ...r.vig }, obs: r.obs || '', fotos: { ...r.fotos }, blobs: {}, prev: r.fecha, tipo: FX() ? Reglas.canon(FX(), r.tipo) : r.tipo || '', cap: r.cap || '' }
            : { id, fecha: today(), v: VARS.map(() => ({ ok: null, txt: '' })), vig: { date: '', txt: '' }, obs: '', fotos: {}, blobs: {}, tipo: '', cap: '' };
 }
 async function srcOf(slot) {
@@ -387,8 +387,9 @@ function vForm() {
   app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: `Zona ${pad(e.zone)}`, to: { v: 'edif', z: e.zone } }, { t: g.name, to: { v: 'ext', z: e.zone, g: g.key } }, { t: e.code }]) +
     `<h2>Extintor ${esc(e.code)}</h2><p class="hint">${esc(e.area)}${draft.prev ? ` · ya inspeccionado el ${fmt(draft.prev)}; al terminar se reemplaza.` : ''}</p>
     <section class="box"><h3>Foto de identificación</h3><p class="hint" id="idhint">Una foto del extintor completo con su etiqueta.</p>${photoUI('ID', 'de identificación')}</section>
-    ${auto ? `<section class="box"><h3>Tipo y capacidad</h3><p class="hint">Como aparecen en la etiqueta. Si en el lugar no hay extintor, elige «${NOEXT}».${u.req ? ' Aquí se requiere: ' + esc(u.req) + '.' : ''}</p>
-      <select id="tipo">${opt(fx.tipos, draft.tipo, 'Tipo instalado: elige')}</select>
+    ${auto ? `<section class="box"><h3>Tipo y capacidad</h3><p class="hint">Como aparecen en la etiqueta. Si no se puede leer el tipo, déjalo sin elegir: Selección queda pendiente.${u.req ? ' Aquí se requiere: ' + esc(u.req) + '.' : ''}</p>
+      <label class="ck"><input type="checkbox" id="noext" ${draft.tipo === NOEXT ? 'checked' : ''}> No hay extintor en esta ubicación</label>
+      <select id="tipo">${opt(Reglas.lista(fx), draft.tipo === NOEXT ? '' : draft.tipo, 'Tipo de extintor: elige')}</select>
       <select id="cap">${opt(fx.caps.map(c => c.n), draft.cap, 'Capacidad (clasificación de la etiqueta): elige')}</select></section>` : ''}
     ${VARS.map((n, i) => auto && i === 2 ? `<section class="box" id="var2"><h3>3. Selección</h3><p class="hint">Se califica sola con el tipo y la capacidad${u.req ? ', frente a lo que se requiere: ' + esc(u.req) : ''}.</p>
       <div id="selres" class="res"></div><div data-hz="2" hidden><p class="hint" style="margin-top:8px">Foto del hallazgo (opcional).</p>${photoUI('V3', 'del hallazgo')}</div></section>`
@@ -418,13 +419,13 @@ function syncForm() {
   if (view.v !== 'form' || !draft) return;
   const e = BYID.get(draft.id), auto = !!(FX() && FX().ubic[e.code]), noext = auto && draft.tipo === NOEXT;
   if (auto) {
-    const sel = selOf(e.code, draft.tipo, draft.cap);
+    const sel = selOf(e.code, draft.tipo, draft.cap, true);
     draft.v[2] = { ...selV(sel) };
     const box = $('selres');
     box.className = 'res r-' + (sel.res === 'Hallazgo' ? 'HALL' : sel.res === 'Pendiente' ? 'PEND' : 'OK');
-    box.innerHTML = draft.tipo || FX().ubic[e.code].fijo ? `<b>${esc(sel.res)}</b>${sel.txt ? '<br>' + esc(sel.txt) : ''}${sel.falta ? '<br>' + esc(sel.falta) : ''}` : 'Elige el tipo y la capacidad.';
+    box.innerHTML = `<b>${esc(sel.res)}</b>${sel.txt ? '<br>' + esc(sel.txt) : ''}${sel.falta ? '<br>' + esc(sel.falta) : ''}`;
     document.querySelector('[data-hz="2"]').hidden = draft.v[2].ok !== false || noext;
-    [0, 1, 3, 4].forEach(i => { $('var' + i).hidden = noext; }); $('vigbox').hidden = noext; $('cap').hidden = noext;
+    [0, 1, 3, 4].forEach(i => { $('var' + i).hidden = noext; }); $('vigbox').hidden = noext; $('cap').hidden = noext; $('tipo').hidden = noext;
     $('idhint').textContent = noext ? 'Una foto del lugar donde debería estar el extintor.' : 'Una foto del extintor completo con su etiqueta.';
   }
   draft.v.forEach((x, i) => {
@@ -445,8 +446,8 @@ function syncForm() {
   $('v6ph').hidden = !(hall || (d && d <= addDays(f, 30)));
   const miss = [];
   if (!hasFoto('ID')) miss.push(noext ? 'foto del lugar' : 'foto de identificación');
-  if (auto && !draft.tipo) miss.push('tipo');
-  if (auto && draft.tipo && !noext && !draft.cap) miss.push('capacidad');
+
+  if (auto && !noext && !draft.cap) miss.push('capacidad');
   if (!noext) {
     draft.v.forEach((x, i) => { if (auto && i === 2) return; if (x.ok == null) miss.push(`variable ${i + 1}`); else if (x.ok === false && !x.txt.trim()) miss.push(`descripción ${i + 1}`); });
     if (hall ? !draft.vig.txt.trim() : !d) miss.push('vigencia');
@@ -507,6 +508,7 @@ app.addEventListener('input', ev => {
   else if (t.id === 'fecha') draft.fecha = t.value;
   else if (t.id === 'obs') draft.obs = t.value;
   else if (t.id === 'tipo' || t.id === 'cap') { draft[t.id] = t.value; syncForm(); paintRecBoxes(); return; }
+  else if (t.id === 'noext') { draft.tipo = t.checked ? NOEXT : $('tipo').value; syncForm(); paintRecBoxes(); return; }
   else return;
   syncForm(); snap();
 });
@@ -605,13 +607,15 @@ async function vSetup(list) {
       fx.file = f.name; fx.fecha = today();
       const fuera = EXT.filter(e => !fx.ubic[e.code]).length;
       CAMP.reglas = fx; EDIDX = null; await cfgSet('camp:' + CAMP.nombre, CAMP);
-      let n = 0;
+      let n = 0, cv = 0;
       for (const r of [...recs.values()]) {
         const e = BYID.get(r.id), u = e && fx.ubic[e.code];
-        if (r.tipo || !u || !u.tipo0 || !fx.tipos.includes(u.tipo0) || estado(r) === 'INCOMPLETO') continue;
-        await saveRec({ ...r, tipo: u.tipo0, cap: fx.caps.some(c => c.n === u.cap0) ? u.cap0 : '', tipoDe: 'excel' }); n++;
+        if (r.tipo) { const t = r.tipo === NOEXT ? NOEXT : Reglas.canon(fx, r.tipo); if (t !== r.tipo) { await saveRec({ ...r, tipo: t, tipoAntes: r.tipo }); cv++; } continue; }
+        const t0 = u && Reglas.canon(fx, u.tipo0);
+        if (!t0 || estado(r) === 'INCOMPLETO') continue;
+        await saveRec({ ...r, tipo: t0, cap: fx.caps.some(c => c.n === u.cap0) ? u.cap0 : '', tipoDe: 'excel' }); n++;
       }
-      m.textContent = `Listo: ${Object.keys(fx.ubic).length} ubicaciones y ${fx.edif.length} edificaciones.` + (n ? ` Se tomó el tipo de ${n} extintores ya inspeccionados.` : '') + (fuera ? ` ${fuera} extintores de la lista no están en este Excel: su Selección queda como antes.` : '');
+      m.textContent = `Listo: ${Object.keys(fx.ubic).length} ubicaciones y ${fx.edif.length} edificaciones.` + (n ? ` Se tomó el tipo de ${n} extintores ya inspeccionados.` : '') + (cv ? ` ${cv} tipos guardados se pasaron al nombre nuevo (los que no son un tipo de extintor quedan sin tipo).` : '') + (fuera ? ` ${fuera} extintores de la lista no están en este Excel: su Selección queda como antes.` : '');
       ev.target.value = '';
     } catch (e) { m.textContent = 'No se pudo leer: ' + (e.message || e); }
   };
@@ -685,7 +689,7 @@ function mapRec(fx, list) {
 // Selección y Recorrido calculados con los registros que se van a escribir (propios o juntados de varios equipos)
 function calcular(items, aitems) {
   const fx = FX(), ins = new Map(), fecha = new Map();
-  for (const x of items) { const e = BYID.get(x.id); if (!e) continue; fecha.set(e.code, x.fecha); if (x.tipo) ins.set(e.code, { tipo: x.tipo, cap: x.cap || '' }); }
+  for (const x of items) { const e = BYID.get(x.id); if (!e) continue; fecha.set(e.code, x.fecha); ins.set(e.code, { tipo: x.tipo === NOEXT ? NOEXT : Reglas.canon(fx, x.tipo), cap: x.cap || '' }); }
   const aps = new Map(aitems.map(a => [a.nombre, a.ap]));
   const insF = c => ins.get(c) || null;
   const res = fx.edif.map(ed => ({ ed, r: Reglas.recorrido(fx, ed, insF, aps.get(ed.nombre) || null) }));
@@ -700,8 +704,8 @@ function calcular(items, aitems) {
       txt: h || p ? `${h} edificaciones con hallazgo y ${p} pendientes de ${zs.length}. Ver la hoja Detalle Recorrido.` : '' });
   }
   const sel = EXT.map(e => { const x = items.find(y => y.id === e.id), u = fx.ubic[e.code] || {};
-    const s = Reglas.seleccion(fx, e.code, x && x.tipo ? { tipo: x.tipo, cap: x.cap || '' } : null);
-    return [pad(e.zone), e.code, e.area, u.req || '', x ? x.tipo || '' : '', x ? x.cap || '' : '', x ? x.fecha : '', fx.ubic[e.code] ? s.res : '', s.txt, x ? s.falta : 'Falta inspeccionar.'];
+    const s = Reglas.seleccion(fx, e.code, x ? { tipo: x.tipo || '', cap: x.cap || '' } : null);
+    return [pad(e.zone), e.code, e.area, u.req || '', x ? (x.tipo === NOEXT ? NOEXT : Reglas.canon(fx, x.tipo)) : '', x ? x.cap || '' : '', x ? x.fecha : '', fx.ubic[e.code] ? s.res : '', s.txt, x ? s.falta : 'Falta inspeccionar.'];
   });
   const dist = a => [a.a && 'A: ' + (a.a === 'Sí' ? '22,7 m o menos' : a.a === 'No' ? 'más de 22,7 m' : a.a), a.b && 'B: ' + a.b.toLowerCase(), a.k && 'K: ' + (a.k === 'Sí' ? '9,15 m o menos' : a.k === 'No' ? 'más de 9,15 m' : a.k)].filter(Boolean).join(', ');
   const det = res.map(({ ed, r }) => [ed.code.slice(0, 2), ed.code, ed.nombre, ed.clases, ...Reglas.CLS.map(k => r.cls[k] || 'No exige'), r.res, r.res === 'Hallazgo' ? r.txt : '', r.res === 'OK' ? '' : r.falta,

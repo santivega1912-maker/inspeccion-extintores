@@ -9,7 +9,21 @@
   const B_OPTS = ['9,15 m o menos', 'Entre 9,15 y 15,25 m', 'Más de 15,25 m'];
   const QS = 'Químico seco, sin ver si es ABC o BC';
   const NOEXT = 'No hay extintor';
-  const has = (s, c) => String(s || '').includes(c);
+  const has = (s, c) => String(s || '').replace(/\(.*\)/g, '').includes(c);
+  // Nombres de la versión 5 del Excel -> nombres de tipo de extintor aprobados
+  const ALIAS = { 'Multipropósito ABC': 'Polvo químico seco multipropósito ABC', 'CO₂': 'Dióxido de carbono (CO₂)', 'Acetato de potasio (clase K)': 'Acetato de potasio' };
+  const VIEJO = Object.fromEntries(Object.entries(ALIAS).map(([a, b]) => [b, a]));
+  // Tipo guardado -> tipo que existe en el Excel cargado ('' si no es un tipo de extintor, como «Químico seco, sin ver si es ABC o BC»)
+  function canon(fx, t) {
+    t = str(t); if (!t || t === QS) return '';
+    if (t === NOEXT) return NOEXT;
+    if (fx.tipos.includes(t)) return t;
+    if (ALIAS[t] && fx.tipos.includes(ALIAS[t])) return ALIAS[t];
+    if (VIEJO[t] && fx.tipos.includes(VIEJO[t])) return VIEJO[t];
+    return '';
+  }
+  // Tipos que se muestran en la lista: los del Excel, sin «No hay extintor» ni la opción de dato faltante
+  const lista = fx => fx.tipos.filter(t => t !== NOEXT && t !== QS);
   const str = v => v == null ? '' : String(v).trim();
   const colNum = c => c.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
   const colName = n => { let s = ''; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - m - 1) / 26; } return s; };
@@ -82,7 +96,7 @@
       const fijoF = ic && I.f('I' + r), fijoV = ic ? str(I.get('I' + r)) : '';
       ubic[code] = { nombre: str(U.get('B' + r)), grupo: str(U.get('D' + r)), clases: str(U.get('E' + r)), minA: +U.get('F' + r) || 0, minB: +U.get('G' + r) || 0,
         req: ic ? str(I.get('D' + r)) : '', edif: ic ? str(I.get('L' + r)) : '', fijo: ic && !fijoF && fijoV ? fijoV : '',
-        tipo0: ic ? str(I.get('E' + r)) : '', cap0: ic ? str(I.get('F' + r)) : '' };
+        tipo0: ic ? (str(I.get('M' + r)).toLowerCase() === 'sí' && /NO HAY EXTINTOR/i.test(str(I.get('M5'))) ? NOEXT : str(I.get('E' + r))) : '', cap0: ic ? str(I.get('F' + r)) : '' };
     }
     // Edificaciones y qué respondió el usuario en «Por completar» por clase
     const edif = [];
@@ -113,9 +127,16 @@
   const capOf = (fx, n) => fx.caps.find(c => c.n === n) || null;
   // Capacidad leída: unidades A, B y K ('' si no hay número)
   function units(fx, cap) { const c = cap ? capOf(fx, cap) : null; return c ? { a: c.a, b: c.b, k: c.k } : { a: '', b: '', k: '' }; }
+  // Clases que cubre un tipo; el agente limpio cubre clase A solo si su capacidad trae unidades A
+  function cubreOf(fx, tipo, cap) {
+    const K = fx.cubre[tipo] || '';
+    if (!/A si/i.test(K)) return K;
+    const base = K.replace(/\(.*\)/g, '').trim(), u = units(fx, cap);
+    return u.a !== '' && +u.a > 0 ? 'A, ' + base : base;
+  }
   function mismatch(fx, tipo, cap) {
     const u = units(fx, cap); if (u.a === '') return false;
-    const J = fx.cubre[tipo] || '';
+    const J = cubreOf(fx, tipo, cap);
     return (u.a === '0') === has(J, 'A') || (u.b === '0') === has(J, 'B') || (u.k === '0') === has(J, 'K');
   }
 
@@ -123,15 +144,23 @@
     const u = fx.ubic[code];
     if (!u) return { res: '', txt: '', falta: '' };
     if (u.fijo) return { res: u.fijo, txt: '', falta: '' };
-    const tipo = ins && ins.tipo, cap = ins && ins.cap;
-    if (!tipo) return { res: 'Pendiente', txt: '', falta: 'Falta el tipo y la capacidad.' };
-    const m = (fx.sel[tipo] || {})[u.grupo];
+    const tipo = ins && canon(fx, ins.tipo), cap = ins && ins.cap;
+    if (!tipo) return { res: 'Pendiente', txt: '', falta: ins ? 'Falta el tipo de extintor.' : 'Falta el tipo y la capacidad.' };
+    let m = (fx.sel[tipo] || {})[u.grupo];
     const req = u.req ? ' Se requiere: ' + u.req + '.' : '';
+    if (tipo === NOEXT && !m) return u.grupo === 'No requiere' ? { res: 'No requiere', txt: '', falta: '' } : { res: 'Hallazgo', txt: 'No hay extintor.' + req, falta: '' };
+    if (m === 'Según capacidad') {
+      const un0 = units(fx, cap), J0 = cubreOf(fx, tipo, cap);
+      if (un0.a === '') return { res: 'Pendiente', txt: '', falta: 'Ver en la etiqueta si trae clase A.' };
+      const fal = ['A', 'B', 'C', 'K'].filter(k => has(u.clases, k) && !has(J0, k));
+      if (fal.length) return { res: 'Hallazgo', txt: ((fx.mot[tipo] || {})[u.grupo] || 'Con esa capacidad no cubre clase ' + fal.join(', ') + '.') + req, falta: '' };
+      m = 'OK';
+    }
     if (m && m !== 'OK') {
       if (m === 'Hallazgo') return { res: 'Hallazgo', txt: ((fx.mot[tipo] || {})[u.grupo] || 'El tipo no es el requerido.') + req, falta: '' };
       return { res: m, txt: '', falta: m === 'Pendiente' ? 'Ver en la etiqueta si es ABC o BC.' : '' };
     }
-    const un = units(fx, cap), J = fx.cubre[tipo] || '';
+    const un = units(fx, cap), J = cubreOf(fx, tipo, cap);
     if (un.a !== '' && mismatch(fx, tipo, cap)) return { res: 'Pendiente', txt: '', falta: 'El tipo y la capacidad no coinciden: revisar la etiqueta.' };
     if ((has(J, 'A') && un.a !== '' && +un.a < u.minA) || (has(J, 'B') && un.b !== '' && +un.b < u.minB))
       return { res: 'Hallazgo', txt: 'La capacidad ' + cap + ' no llega al mínimo.' + req, falta: '' };
@@ -140,13 +169,21 @@
 
   // Motivo por clase de un par edificación-extintor: 'Sí', '[no ...]' o '{pendiente ...}'
   function motivo(fx, ed, p, k, ins) {
-    const tipo = ins && ins.tipo;
-    if (!tipo) return '{esperando inspección}';
+    const tipo = ins ? canon(fx, ins.tipo) : '';
+    if (!tipo) {
+      // ya se sabe que queda fuera de la distancia para esa clase: no la cubre, aunque falte el tipo o la inspección
+      const lejosB = p.b === 'Más de 15,25 m' || p.b === 'Más de 9,15 m, sin medir';
+      const lejos = k === 'A' ? p.a === 'No' : k === 'B' ? lejosB : k === 'K' ? p.k === 'No'
+        : ed.distC === 'La de clase B' ? lejosB : p.a === 'No' && p.b !== '9,15 m o menos' && p.b !== 'Entre 9,15 y 15,25 m';
+      if (lejos) return '[fuera de la distancia]';
+      return ins ? '{falta el tipo de extintor}' : '{esperando inspección}';
+    }
     if (tipo === NOEXT) return '[no hay extintor]';
     if (mismatch(fx, tipo, ins.cap)) return '{tipo y capacidad no coinciden}';
-    const J = fx.cubre[tipo] || '', un = units(fx, ins.cap), own = p.rel === 'Propio';
+    const J = cubreOf(fx, tipo, ins.cap), un = units(fx, ins.cap), own = p.rel === 'Propio';
     if (k === 'A') {
       if (tipo === QS) return '{ver si es ABC o BC}';
+      if (/A si/i.test(fx.cubre[tipo] || '') && un.a === '') return '{falta la capacidad para saber si cubre clase A}';
       if (!has(J, 'A')) return '[no cubre esa clase]';
       if (p.a === 'No') return '[queda a más de 22,7 m]';
       if (!p.a) return own ? '{propio}' : '{falta la distancia}';
@@ -228,7 +265,7 @@
     const ownOnly = {};
     for (const k of req) { const ms = filas.filter(f => f.p.rel === 'Propio').map(f => f.m[k]).filter(Boolean); ownOnly[k] = ms.includes('Sí') ? 'Sí' : ms.some(x => x[0] === '{') ? 'Pendiente' : 'No'; }
     const reg = filas.filter((f, i) => filas.findIndex(g => g.p.code === f.p.code) === i)
-      .map(f => f.p.code + ' (' + (f.p.rel === 'Propio' ? '' : 'apoyo, ') + (f.ins && f.ins.tipo ? f.ins.tipo : 'sin inspeccionar') + ')');
+      .map(f => f.p.code + ' (' + (f.p.rel === 'Propio' ? '' : 'apoyo, ') + (f.ins ? canon(fx, f.ins.tipo) || 'sin tipo' : 'sin inspeccionar') + ')');
     let txt = '';
     if (res === 'Hallazgo') {
       const sc = req.filter(k => cls[k] === 'Sin cubrir');
@@ -255,6 +292,6 @@
     return ed.distC === 'La de clase B' ? 'la misma de clase B: 9,15 m o menos' : '22,7 m o menos caminando';
   }
 
-  const api = { readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
+  const api = { canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Reglas = api;
 })(typeof self !== 'undefined' ? self : this);

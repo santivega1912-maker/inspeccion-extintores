@@ -28,20 +28,33 @@
   const headOf = (cells, val) => { const h = {}; for (const c of cells) { const v = val(c); if (v != null && v !== '') h[refCol(c.getAttribute('r'))] = v; } return h; };
   const xesc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
   // Hoja simple de solo valores (para el detalle de Selección y Recorrido)
-  function sheetXml(sh) {
-    const cell = (v, r, c) => { const ref = colName(c) + r;
-      if (v == null || v === '') return '';
-      if (typeof v === 'number') return `<c r="${ref}"><v>${v}</v></c>`;
-      return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xesc(v)}</t></is></c>`; };
+  function sheetXml(sh, st = {}) {
     const all = [...(sh.title ? [[sh.title]] : []), ...(sh.note ? [[sh.note]] : []), ...(sh.title || sh.note ? [[]] : []), sh.header, ...sh.rows];
-    const hr = all.indexOf(sh.header) + 1;
-    const rows = all.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => cell(v, i + 1, j + 1)).join('')}</row>`).join('');
+    const hr = all.indexOf(sh.header) + 1, W = sh.widths || [];
+    const sOf = (i, j) => { const x = i + 1 < hr ? (sh.title && i === 0 ? st.title : st.note) : i + 1 === hr ? st.head : (W[j] || 10) <= 16 ? st.bodyC : st.bodyL; return x != null ? ` s="${x}"` : ''; };
+    const cell = (v, r, c, s) => { const ref = colName(c) + r;
+      if (v == null || v === '') return s && r >= hr ? `<c r="${ref}"${s}/>` : '';
+      if (typeof v === 'number') return `<c r="${ref}"${s}><v>${v}</v></c>`;
+      return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${xesc(v)}</t></is></c>`; };
+    const n = sh.header.length;
+    const rows = all.map((r, i) => `<row r="${i + 1}">${(i + 1 >= hr ? Array.from({ length: n }, (_, j) => r[j]) : r).map((v, j) => cell(v, i + 1, j + 1, sOf(i, j))).join('')}</row>`).join('');
+    // colores: verde OK, amarillo hallazgo, gris pendiente
+    let cf = '', pr = 0;
+    if (st.dxf && sh.color && sh.rows.length) {
+      const r1 = hr + 1, r2 = hr + sh.rows.length, L = { g: ['OK', 'Sí', 'Propio'], y: ['Hallazgo', 'No', 'Sin cubrir', 'No coincide'], n: ['Pendiente', 'Sin verificar', 'Sin dato', 'Falta vecino', 'No requiere', 'Apagado'] };
+      const cond = (ref, k) => 'OR(' + L[k].map(v => `${ref}="${v}"`).join(',') + (k === 'g' ? `,LEFT(${ref},5)="Apoyo"` : '') + ')';
+      const res = colName(sh.color.result + 1);
+      for (const k of ['g', 'y', 'n']) {
+        for (const c of sh.color.cells || []) { const C = colName(c + 1); cf += `<conditionalFormatting sqref="${C}${r1}:${C}${r2}"><cfRule type="expression" dxfId="${st.dxf[k]}" priority="${++pr}"><formula>${xesc(cond(C + r1, k))}</formula></cfRule></conditionalFormatting>`; }
+        for (const c of [sh.color.result, ...(sh.color.rows || [])]) { const C = colName(c + 1); cf += `<conditionalFormatting sqref="${C}${r1}:${C}${r2}"><cfRule type="expression" dxfId="${st.dxf[k]}" priority="${++pr}"><formula>${xesc(cond('$' + res + r1, k))}</formula></cfRule></conditionalFormatting>`; }
+      }
+    }
     const cols = (sh.widths || []).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
     const last = colName(sh.header.length) + Math.max(hr, all.length);
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${NS_R}">` +
       `<dimension ref="A1:${last}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="${hr}" topLeftCell="A${hr + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
       `<sheetFormatPr defaultRowHeight="15"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${rows}</sheetData>` +
-      `<autoFilter ref="A${hr}:${last}"/><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;
+      `<autoFilter ref="A${hr}:${last}"/>${cf}<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;
   }
   const colNum = c => c.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
   const refCol = ref => ref.replace(/\d+/g, '');
@@ -130,6 +143,161 @@
         doc.documentElement.insertBefore(cf, before);
       }
       zip.file(path, ser(doc)); touched = true;
+    }
+    if (touched) zip.file('xl/styles.xml', ser(st));
+  }
+
+
+  /* ---------- formato: estilos de REGISTRO en las hojas de detalle y alto de filas ---------- */
+  async function stylesDoc(zip, parse) { return zip.file('xl/styles.xml') ? await parse('xl/styles.xml') : null; }
+  function addDxf(st, xml) {
+    const sns = st.documentElement.namespaceURI;
+    let dxfs = st.getElementsByTagNameNS(sns, 'dxfs')[0];
+    if (!dxfs) { dxfs = st.createElementNS(sns, 'dxfs'); const after = ['tableStyles', 'colors', 'extLst'].map(n => st.getElementsByTagNameNS(sns, n)[0]).find(Boolean) || null; st.documentElement.insertBefore(dxfs, after); }
+    const d = new lib0.DOMParser().parseFromString(`<dxf xmlns="${sns}">${xml}</dxf>`, 'application/xml').documentElement;
+    dxfs.appendChild(st.importNode ? st.importNode(d, true) : d);
+    const n = dxfs.getElementsByTagNameNS(sns, 'dxf').length; dxfs.setAttribute('count', String(n)); return n - 1;
+  }
+  // copia de un estilo de celda con ajuste de texto
+  function wrapXf(st, s, cache) {
+    if (cache.has(s)) return cache.get(s);
+    const sns = st.documentElement.namespaceURI, xfs = st.getElementsByTagNameNS(sns, 'cellXfs')[0];
+    const list = Array.from(xfs.getElementsByTagNameNS(sns, 'xf')), x = list[+s || 0];
+    if (!x) return s;
+    const c = x.cloneNode(true);
+    let al = c.getElementsByTagNameNS(sns, 'alignment')[0];
+    if (!al) { al = st.createElementNS(sns, 'alignment'); c.insertBefore(al, c.firstChild); }
+    al.setAttribute('wrapText', '1'); if (!al.getAttribute('vertical')) al.setAttribute('vertical', 'center');
+    c.setAttribute('applyAlignment', '1');
+    xfs.appendChild(c); xfs.setAttribute('count', String(list.length + 1));
+    cache.set(s, String(list.length)); return String(list.length);
+  }
+  // estilos de REGISTRO (título B1, nota B2, encabezado A7, cuerpo A8 y E8) y colores para las hojas de detalle
+  async function detailStyles(zip, regPath, parse, ser) {
+    const st = await stylesDoc(zip, parse); if (!st) return {};
+    const doc = await parse(regPath), ns = doc.documentElement.namespaceURI, sOf = {};
+    for (const c of Array.from(doc.getElementsByTagNameNS(ns, 'c'))) { const r = c.getAttribute('r'); if (['B1', 'B2', 'A7', 'A8', 'E8'].includes(r)) sOf[r] = c.getAttribute('s'); }
+    const cache = new Map();
+    const o = { title: sOf.B1, note: sOf.B2 != null ? wrapXf(st, sOf.B2, cache) : undefined, head: sOf.A7, bodyC: sOf.A8, bodyL: sOf.E8,
+      dxf: { g: addDxf(st, '<font><color rgb="FF006100"/></font><fill><patternFill patternType="solid"><bgColor rgb="FFC6EFCE"/></patternFill></fill>'),
+             y: addDxf(st, '<font><color rgb="FF7F6000"/></font><fill><patternFill patternType="solid"><bgColor rgb="FFFFEB9C"/></patternFill></fill>'),
+             n: addDxf(st, '<font><color rgb="FF404040"/></font><fill><patternFill patternType="solid"><bgColor rgb="FFE7E6E6"/></patternFill></fill>') } };
+    zip.file('xl/styles.xml', ser(st));
+    return o;
+  }
+  // ancho aproximado en píxeles de un texto en Arial
+  const EM = { narrow: 0.27, mid: 0.36, low: 0.53, wide: 0.84, up: 0.69, upw: 0.86, dig: 0.556 };
+  const chW = ch => /[il.,;:'|!¡ ]/.test(ch) ? EM.narrow : /[fjtrI()\-\/]/.test(ch) ? EM.mid : /[mwMW]/.test(ch) ? (ch === ch.toLowerCase() ? EM.wide : EM.upw)
+    : /[0-9]/.test(ch) ? EM.dig : /[A-ZÁÉÍÓÚÑÜ]/.test(ch) ? EM.up : EM.low;
+  function lines(text, px, size, bold) {
+    const k = size * 96 / 72 * (bold ? 1.07 : 1), avail = Math.max(10, px);
+    let n = 0;
+    for (const para of String(text).split(/\r?\n/)) {
+      let cur = 0; n++;
+      for (const w of para.split(' ')) {
+        const ww = [...w].reduce((a, ch) => a + chW(ch), 0) * k, sp = EM.narrow * k;
+        if (cur && cur + sp + ww > avail) { n++; cur = 0; }
+        if (!cur && ww > avail) { n += Math.ceil(ww / avail) - 1; cur = ww % avail; } else cur += (cur ? sp : 0) + ww;
+      }
+    }
+    return n;
+  }
+  async function fitRows(zip, wbDoc, rels, parse, ser, regPath) {
+    const st = await stylesDoc(zip, parse); if (!st) return;
+    const sns = st.documentElement.namespaceURI;
+    const fonts = Array.from(st.getElementsByTagNameNS(sns, 'fonts')[0].getElementsByTagNameNS(sns, 'font')).map(f => {
+      const sz = f.getElementsByTagNameNS(sns, 'sz')[0], b = f.getElementsByTagNameNS(sns, 'b')[0];
+      return { size: sz ? +sz.getAttribute('val') : 11, bold: !!b && b.getAttribute('val') !== '0' && b.getAttribute('val') !== 'false' }; });
+    const xfList = () => Array.from(st.getElementsByTagNameNS(sns, 'cellXfs')[0].getElementsByTagNameNS(sns, 'xf'));
+    const xfInfo = new Map();
+    const info = s => { s = +s || 0; if (xfInfo.has(s)) return xfInfo.get(s); const x = xfList()[s];
+      const al = x && x.getElementsByTagNameNS(sns, 'alignment')[0], w = al && al.getAttribute('wrapText');
+      const o = { wrap: w === '1' || w === 'true', ...(fonts[x ? +x.getAttribute('fontId') || 0 : 0] || { size: 11, bold: false }) }; xfInfo.set(s, o); return o; };
+    const cache = new Map();
+    let shared = [];
+    if (zip.file('xl/sharedStrings.xml')) { const ss = await parse('xl/sharedStrings.xml');
+      shared = Array.from(ss.getElementsByTagNameNS('*', 'si')).map(si => Array.from(si.getElementsByTagNameNS('*', 't')).map(t => t.textContent).join('')); }
+    const valOf = (c, ns) => { const t = c.getAttribute('t'), v = c.getElementsByTagNameNS(ns, 'v')[0];
+      if (t === 's') return v ? shared[+v.textContent] || '' : ''; if (t === 'inlineStr') return c.textContent;
+      if (t === 'str' || t === 'b' || t === 'e') return v ? v.textContent : ''; return v ? (v.textContent.length > 10 ? v.textContent.slice(0, 10) : v.textContent) : ''; };
+    // REGISTRO como tabla para resolver las fórmulas INDEX(REGISTRO!...;MATCH(...)) de las otras hojas
+    const reg = await parse(regPath), rns = reg.documentElement.namespaceURI, regCells = new Map();
+    for (const c of Array.from(reg.getElementsByTagNameNS(rns, 'c'))) regCells.set(c.getAttribute('r'), valOf(c, rns));
+    const regIdx = new Map();
+    const regFind = (col, key) => { if (!regIdx.has(col)) { const m = new Map(); for (const [r, v] of regCells) { const cc = refCol(r); if (cc === col && v !== '') m.set(String(v).trim(), r.slice(cc.length)); } regIdx.set(col, m); }
+      return regIdx.get(col).get(String(key).trim()); };
+    const IDX = /INDEX\(REGISTRO!\$?([A-Z]+)\$?8:\$?[A-Z]+\$?\d+,\s*MATCH\(\$?([A-Z]+)\$?(\d+),\s*REGISTRO!\$?([A-Z]+)\$?8/;
+    const IDXG = new RegExp(IDX.source, 'g');
+    const relMap = {}; for (const r of Array.from(rels.getElementsByTagNameNS('*', 'Relationship'))) relMap[r.getAttribute('Id')] = r.getAttribute('Target');
+    let touched = false;
+    for (const sh of Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet'))) {
+      const t = relMap[sh.getAttributeNS(NS_R, 'id') || sh.getAttribute('r:id')]; if (!t) continue;
+      const path = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '');
+      if (!zip.file(path)) continue;
+      const doc = path === regPath ? reg : await parse(path), ns = doc.documentElement.namespaceURI;
+      const fmt = doc.getElementsByTagNameNS(ns, 'sheetFormatPr')[0];
+      const defW = fmt && +fmt.getAttribute('defaultColWidth') || 8.43;
+      const widths = new Map();
+      for (const c of Array.from(doc.getElementsByTagNameNS(ns, 'col'))) for (let i = +c.getAttribute('min'); i <= +c.getAttribute('max') && i < 200; i++) widths.set(i, c.getAttribute('hidden') === '1' || c.getAttribute('hidden') === 'true' ? 0 : +c.getAttribute('width') || defW);
+      const wOf = i => widths.has(i) ? widths.get(i) : defW;
+      const px = (c1, c2) => { let w = 0; for (let i = c1; i <= c2; i++) w += wOf(i); return w * 6.6 - 7; };
+      let mcs = doc.getElementsByTagNameNS(ns, 'mergeCells')[0];
+      const merges = new Map(), covered = new Set();
+      const addM = (c1, r1, c2, r2) => { merges.set(colName(c1) + r1, { c1, r1, c2, r2 }); for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (r !== r1 || c !== c1) covered.add(colName(c) + r); };
+      if (mcs) for (const m of Array.from(mcs.getElementsByTagNameNS(ns, 'mergeCell'))) { const x = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(m.getAttribute('ref')); if (x) addM(colNum(x[1]), +x[2], colNum(x[3]), +x[4]); }
+      const rowsEl = Array.from(doc.getElementsByTagNameNS(ns, 'row'));
+      // última columna de la tabla: la de la fila con más celdas con texto
+      let lastCol = 1, best = 0;
+      const val = new Map();
+      for (const row of rowsEl) {
+        let cnt = 0;
+        for (const c of Array.from(row.getElementsByTagNameNS(ns, 'c'))) {
+          const ref = c.getAttribute('r'), f = c.getElementsByTagNameNS(ns, 'f')[0];
+          let v = valOf(c, ns);
+          if (f && path !== regPath) {
+            // texto que muestra la fórmula: el valor de REGISTRO que trae (no la ruta de la foto); «Ver foto» si solo es un vínculo
+            const got = [];
+            for (const m of f.textContent.matchAll(IDXG)) { const key = val.get(m[2] + m[3]) ?? '', rr = key !== '' && regFind(m[4], key); const x = rr ? String(regCells.get(m[1] + rr) ?? '') : ''; if (x && !/^Fotos\//.test(x)) got.push(x); }
+            if (got.length) v = got.sort((a, b) => b.length - a.length)[0];
+            else if (/HYPERLINK\(/.test(f.textContent)) v = 'Ver foto';
+            else if (IDX.test(f.textContent)) v = '';
+          } else if (f && /HYPERLINK\(/.test(f.textContent)) v = 'Ver foto';
+          val.set(ref, v);
+          if (v !== '') cnt++;
+        }
+        if (cnt > best) { best = cnt; lastCol = Math.max(...Array.from(row.getElementsByTagNameNS(ns, 'c')).filter(c => val.get(c.getAttribute('r')) !== '').map(c => colNum(refCol(c.getAttribute('r'))))); }
+      }
+      while (lastCol > 1 && !wOf(lastCol)) lastCol--;
+      let changed = false;
+      for (const row of rowsEl) {
+        const rn = +row.getAttribute('r'), cells = Array.from(row.getElementsByTagNameNS(ns, 'c'));
+        let need = 0;
+        for (const c of cells) {
+          const ref = c.getAttribute('r'); if (covered.has(ref)) continue;
+          const v = val.get(ref); if (v == null || v === '') continue;
+          const ci = colNum(refCol(ref)), I = info(c.getAttribute('s'));
+          let m = merges.get(ref);
+          if (m && m.r2 > m.r1) continue;          // celdas unidas hacia abajo: el texto tiene varias filas
+          if (!wOf(ci)) continue;                  // columna oculta
+          let w = px(ci, m ? m.c2 : ci);
+          if (lines(v, w, I.size, I.bold) <= 1 && !/\n/.test(v)) { need = Math.max(need, I.size * 1.3 + 2); continue; }
+          // texto que no cabe: si a la derecha no hay nada, se une hasta el final de la tabla
+          if (!m && ci < lastCol && cells.every(o => o === c || (val.get(o.getAttribute('r')) || '') === '') && ![...Array(lastCol - ci).keys()].some(k => covered.has(colName(ci + k + 1) + rn) || merges.has(colName(ci + k + 1) + rn))) {
+            if (!mcs) { mcs = doc.createElementNS(ns, 'mergeCells'); const after = ['phoneticPr', 'conditionalFormatting', 'dataValidations', 'hyperlinks', 'printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'drawing', 'legacyDrawing', 'tableParts', 'extLst'].map(n => doc.getElementsByTagNameNS(ns, n)[0]).find(Boolean) || null; doc.documentElement.insertBefore(mcs, after); }
+            const me = doc.createElementNS(ns, 'mergeCell'); me.setAttribute('ref', ref + ':' + colName(lastCol) + rn); mcs.appendChild(me);
+            mcs.setAttribute('count', String(mcs.getElementsByTagNameNS(ns, 'mergeCell').length));
+            addM(ci, rn, lastCol, rn); m = merges.get(ref); w = px(ci, lastCol); changed = true;
+          }
+          if (!I.wrap) { c.setAttribute('s', wrapXf(st, c.getAttribute('s') || '0', cache)); xfInfo.clear(); changed = true; touched = true; }
+          need = Math.max(need, lines(v, w, I.size, I.bold) * I.size * 1.3 + 3);
+        }
+        const cur = +row.getAttribute('ht') || 15;
+        // se ajusta al texto (también a menos alto) salvo en filas con celdas unidas hacia abajo
+        const vm = [...merges.values()].some(m => m.r2 > m.r1 && rn >= m.r1 && rn <= m.r2);
+        if (need && !vm && Math.abs(Math.max(15, need) - cur) > 0.5) { row.setAttribute('ht', String(Math.ceil(Math.max(15, need) * 4) / 4)); row.setAttribute('customHeight', '1'); changed = true; }
+        else if (need > cur + 0.5) { row.setAttribute('ht', String(Math.ceil(need * 4) / 4)); row.setAttribute('customHeight', '1'); changed = true; }
+      }
+      if (changed) zip.file(path, ser(doc));
     }
     if (touched) zip.file('xl/styles.xml', ser(st));
   }
@@ -314,8 +482,9 @@
 
     // hojas de detalle (se reemplazan si ya existen)
     let ctDoc = null;
+    const st = opts.sheets && opts.sheets.length ? await detailStyles(zip, path, parse, ser) : {};
     for (const sh of opts.sheets || []) {
-      const xml = sheetXml(sh);
+      const xml = sheetXml(sh, st);
       const ex = Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet')).find(x => x.getAttribute('name') === sh.name);
       if (ex) {
         const id = ex.getAttributeNS(NS_R, 'id') || ex.getAttribute('r:id');
@@ -340,6 +509,9 @@
       ctDoc.documentElement.appendChild(o);
     }
     if (ctDoc) { zip.file('[Content_Types].xml', ser(ctDoc)); zip.file('xl/_rels/workbook.xml.rels', ser(rels)); }
+
+    // alto de filas para que todo el texto se lea sin ensanchar columnas
+    await fitRows(zip, wbDoc, rels, parse, ser, path);
 
     // que Excel recalcule todo al abrir
     let calc = wbDoc.getElementsByTagNameNS('*', 'calcPr')[0];

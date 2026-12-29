@@ -718,9 +718,9 @@ function calcular(items, aitems) {
   return { recorrido, tipos: true, cs: cnt(sel, 10), cr: cnt(det, 11), sheets: [
     { name: 'Detalle Selección', title: 'SELECCIÓN POR UBICACIÓN (calculada por la app)', note: 'Tipo instalado y capacidad de la inspección, frente a lo que se requiere en cada ubicación. No se llena: cambia al volver a descargar.' +
         (sinCap ? ` ${sinCap} extintores no tienen capacidad registrada: su Selección se evaluó solo por el tipo.` : ''),
-      header: ['Zona', 'Código', 'Ubicación', 'Tipo requerido', 'Tipo instalado', '¿Tipo cumple?', 'Capacidad requerida', 'Capacidad instalada', '¿Capacidad cumple?', 'Fecha de inspección', 'Selección', 'Argumento'], rows: sel, widths: [7, 12, 30, 30, 24, 10, 16, 16, 12, 12, 12, 80] },
+      header: ['Zona', 'Código', 'Ubicación', 'Tipo requerido', 'Tipo instalado', '¿Tipo cumple?', 'Capacidad requerida', 'Capacidad instalada', '¿Capacidad cumple?', 'Fecha de inspección', 'Selección', 'Argumento'], rows: sel, widths: [7, 12, 28, 28, 22, 11, 14, 14, 12, 12, 12, 70], color: { result: 10, rows: [11], cells: [5, 8] } },
     { name: 'Detalle Recorrido', title: 'RECORRIDO POR EDIFICACIÓN (calculado por la app)', note: 'Cada clase dice quién la cubre: «Propio» (un extintor de la edificación) o «Apoyo» (otro extintor dentro del rango). Un solo extintor debe cumplir tipo, capacidad y distancia: las capacidades no se suman. «Falta vecino»: falta indicar si hay un extintor de apoyo.',
-      header: ['Zona', 'Código', 'Edificación', 'Clases que exige', 'Clase A', 'Clase B', 'Clase C', 'Clase K', 'Capacidad mínima', 'Extintores propios', 'Apoyos y distancia confirmada', 'Recorrido', 'Argumento'], rows: det, widths: [7, 9, 30, 10, 14, 14, 14, 14, 26, 20, 34, 12, 90] }] };
+      header: ['Zona', 'Código', 'Edificación', 'Clases que exige', 'Clase A', 'Clase B', 'Clase C', 'Clase K', 'Capacidad mínima', 'Extintores propios', 'Apoyos y distancia confirmada', 'Recorrido', 'Argumento'], rows: det, widths: [7, 9, 28, 10, 13, 13, 13, 13, 22, 18, 28, 12, 75], color: { result: 11, rows: [12], cells: [4, 5, 6, 7] } }] };
 }
 async function build(items, base, withFotos, msg, ritems = [], aitems = []) {
   const calc = FX() ? calcular(items, aitems) : null;

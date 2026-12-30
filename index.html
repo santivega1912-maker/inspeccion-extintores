@@ -783,7 +783,7 @@ function calcular(items, aitems) {
     { name: 'Detalle Recorrido', title: 'RECORRIDO POR EDIFICACIÓN (calculado por la app)', note: 'Cada clase dice quién la cubre: «Propio» (un extintor de la edificación) o «Apoyo» (otro extintor dentro del rango). Un solo extintor debe cumplir tipo, capacidad y distancia: las capacidades no se suman. «Falta vecino»: falta indicar si hay un extintor de apoyo.',
       header: ['Zona', 'Código', 'Edificación', 'Clases que exige', 'Clase A', 'Clase B', 'Clase C', 'Clase K', 'Capacidad mínima', 'Extintores propios', 'Apoyos y distancia confirmada', 'Recorrido', 'Argumento'], rows: det, widths: [7, 9, 28, 10, 13, 13, 13, 13, 22, 18, 28, 12, 75], color: { result: 11, rows: [12], cells: [4, 5, 6, 7] } }] };
 }
-const baseMsg = r => r.base2 && r.base2.blob ? ` También trae ${r.base2.name}, la base de Selección y Recorrido con lo confirmado en campo.` : r.base2 && r.base2.falta ? ' Para que el ZIP traiga también la base de Selección y Recorrido actualizada, cárgala otra vez en Inspecciones y vuelve a descargar.' : r.base2 && r.base2.error ? ' No se pudo generar la base de Selección y Recorrido: ' + r.base2.error : '';
+const baseMsg = r => r.base2 && r.base2.blob ? ` También trae ${r.base2.name}, la base de Selección y Recorrido con lo confirmado en campo.` + r.base2.avisos.map(x => ' ' + x).join('') : r.base2 && r.base2.falta ? ' Para que el ZIP traiga también la base de Selección y Recorrido actualizada, cárgala otra vez en Inspecciones y vuelve a descargar.' : r.base2 && r.base2.error ? ' No se pudo generar la base de Selección y Recorrido: ' + r.base2.error : '';
 const baseName = () => `BASE_Seleccion_y_Recorrido_${CAMP.nombre}_${today()}.xlsx`;
 async function baseActualizada(items, aitems) {
   const fx = FX(); if (!fx) return null;
@@ -797,12 +797,15 @@ async function baseActualizada(items, aitems) {
   const filas = Reglas.filasApp(fx, aps);
   const r = await XlsxFill.fillBase(CAMP.reglasRaw.slice(0), insp, filas, LIB, Reglas.APP_SHEET);
   const blob = await r.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-  return { blob, name: baseName(), insp: r.insp, filas: filas.length, eds: Object.keys(aps).length };
+  const avisos = [];
+  if (filas.length && !fx.appListo) avisos.push('Este Excel de Selección y Recorrido es de una versión anterior: sus fórmulas no usan los apoyos llenados en la app. Carga la versión 14 o posterior para que el Excel los use.');
+  if (filas.length > 200) avisos.push(`Hay ${filas.length} filas de apoyos, más de 200: el Excel solo calcula con las primeras 200.`);
+  return { blob, name: baseName(), insp: r.insp, filas: filas.length, eds: Object.keys(aps).length, avisos };
 }
 function leeme(b) {
   return ['Contenido de esta carpeta', '',
     `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx: el informe de la inspección, para presentar. Trae el registro, las hojas por zona, Detalle Selección y Detalle Recorrido, con links a la carpeta Fotos.`,
-    b && b.blob ? `${b.name}: la base de Selección y Recorrido, actualizada con lo que se confirmó en campo (${b.insp} tipos y capacidades en la hoja Inspección, y los apoyos y distancias de ${b.eds} edificaciones en la hoja «${Reglas.APP_SHEET}»). No es para presentar: es el archivo que se carga en la app (Inspecciones › Selección y Recorrido) para la próxima inspección o en otro celular. Al abrirlo, Excel recalcula; la vista previa del celular puede mostrar los resultados anteriores hasta que se abra en Excel.`
+    b && b.blob ? `${b.name}: la base de Selección y Recorrido, actualizada con lo que se confirmó en campo (${b.insp} tipos y capacidades en la hoja Inspección, y los apoyos y distancias de ${b.eds} edificaciones en la hoja «${Reglas.APP_SHEET}»). No es para presentar: es el archivo que se carga en la app (Inspecciones › Selección y Recorrido) para la próxima inspección o en otro celular. Al abrirlo, Excel recalcula; la vista previa del celular puede mostrar los resultados anteriores hasta que se abra en Excel.` + b.avisos.map(x => ' ' + x).join('')
       : b && b.falta ? 'No se incluyó la base de Selección y Recorrido: carga otra vez ese Excel en la app (Inspecciones › Selección y Recorrido) y vuelve a descargar.'
       : b && b.error ? 'No se pudo generar la base de Selección y Recorrido: ' + b.error : '',
     'Fotos: las fotos ordenadas por zona.', 'datos.json: los datos de la app, para juntar descargas de varios celulares.'].filter(Boolean).join('\r\n');

@@ -137,7 +137,9 @@
     }
     for (const [nombre, x] of Object.entries(apExcel)) { const ed = edif.find(e => e.nombre === nombre);
       for (const k of CLS) x.resp[k] = !!x.ning[k] || x.apoyos.some(a => paraDeApoyo(ed, a).includes(k)); }
-    return { v: 1, grupos, tipos, sel, mot, cubre, caps, ubic, edif, pares, apExcel };
+    // el Excel ya trae fórmulas que usan «Datos de la app» (versión 14 en adelante)
+    const appListo = /se tiene en cuenta/i.test(str(C.get('AF5')));
+    return { v: 1, grupos, tipos, sel, mot, cubre, caps, ubic, edif, pares, apExcel, appListo };
   }
   const APP_SHEET = 'Datos de la app';
   // Filas para «Datos de la app»: una por apoyo, o una con «Ninguno» si la edificación no tiene apoyos

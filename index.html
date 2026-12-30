@@ -242,8 +242,11 @@ function recBox(i) {
     const askB = need.includes('B') || (need.includes('C') && ed.distC === 'La de clase B');
     const askK = need.includes('K');
     const unc = need.filter(k => r.cls[k] !== 'Cubierta');
-    h += `<p class="hint" style="margin-top:10px">${r.propios.length ? 'Los extintores propios no cubren' : 'No tiene extintor propio: debe cubrirla un extintor cercano para'} ${need.map(k => Reglas.CLS_TXT[k]).join(', ')}.` +
-      (unc.length ? ` Falta: ${unc.map(k => `clase ${k}, con un extintor a ${Reglas.distancia(ed, k)}`).join('; ')}.` : ' Los apoyos de abajo la cubren.') + `</p>`;
+    const own = r.filas.filter(f => f.p.rel === 'Propio'), lejos = need.some(k => own.some(f => (f.m[k] || '').startsWith('[queda')));
+    // en Hallazgo la explicación ya está arriba
+    h += `<p class="hint" style="margin-top:10px">${!r.propios.length ? `No tiene extintor propio: debe cubrirla un extintor cercano para ${esc(need.map(k => Reglas.CLS_TXT[k]).join(', '))}.` : r.res === 'Hallazgo' ? '' : esc(Reglas.porque(ed, own, need))}` +
+      (unc.length ? ` Para quedar cubierta necesita: ${unc.map(k => `clase ${k}, un extintor a ${Reglas.distancia(ed, k)}`).join('; ')}.` : ' Los apoyos de abajo la cubren.') +
+      (lejos ? ' La distancia de los extintores propios viene del Excel de Selección y Recorrido: si no es correcta, se corrige allí.' : '') + `</p>`;
     st.apoyos.forEach((a, j) => {
       const key = i + '|' + j, code = a.code.trim().toUpperCase();
       const fila = r.filas.find(f => f.p.rel !== 'Propio' && f.p.code === code);

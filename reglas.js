@@ -220,6 +220,37 @@
     return 'Sí';
   }
 
+  // Dato que falta, en palabras
+  function falta1(ed, f, k) {
+    const m = f.m[k].slice(1, -1), kd = k === 'C' && ed.distC !== 'La de clase B' ? 'A' : k === 'C' ? 'B' : k;
+    if (m === 'propio' || m === 'falta la distancia') return 'su tipo sí cubre esa clase, pero falta confirmar si queda ' + (kd === 'A' ? 'a 22,7 m o menos' : 'a 9,15 m o menos');
+    if (m === 'falta la capacidad, por la distancia') return 'su tipo sí cubre esa clase, pero queda entre 9,15 y 15,25 m y falta ver en la etiqueta si tiene ' + ed.minB15 + '-B o más';
+    return m;
+  }
+  /* Por qué los extintores registrados no dejan cubiertas esas clases: separa los que no cubren la clase por su tipo
+     de los que sí la cubren pero quedan lejos, no tienen la capacidad o les falta un dato */
+  function porque(ed, filas, ks) {
+    const g = new Map(), y = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1];
+    for (const k of ks) {
+      const c = new Map();
+      for (const f of filas) { const m = f.m[k]; if (!m) continue;
+        const d = /^\[queda a más de/.test(m) ? 'L' + m.slice(7, -1) : m === '[fuera de la distancia]' ? 'F' : /capacidad no alcanza/.test(m) ? 'K' : m === '[no hay extintor]' ? 'N' : m[0] === '{' ? 'D' + falta1(ed, f, k) : m === 'Sí' ? '' : 'T';
+        if (d) c.set(d, [...new Set([...(c.get(d) || []), f.p.code])]); }
+      for (const [d, cs] of c) { const key = d + '|' + cs.join(','); if (!g.has(key)) g.set(key, { d, cs, ks: [] }); g.get(key).ks.push(k); }
+    }
+    const ord = 'LFKDTN';
+    return [...g.values()].sort((a, b) => ord.indexOf(a.d[0]) - ord.indexOf(b.d[0])).map(({ d, cs, ks }) => {
+      const n = cs.length > 1, q = (n ? 'Los extintores ' : 'El extintor ') + y(cs), cl = 'clase ' + y(ks);
+      if (d[0] === 'L') return `${q} sí ${n ? 'cubren' : 'cubre'} ${cl} por su tipo, pero ${n ? 'quedan' : 'queda'} ${d.slice(1)}.`;
+      if (d[0] === 'F') return `${q} ${n ? 'quedan' : 'queda'} fuera de la distancia para ${cl}, y falta su tipo.`;
+      if (d[0] === 'K') return `${q} sí ${n ? 'cubren' : 'cubre'} ${cl} por su tipo, pero su capacidad no alcanza.`;
+      if (d[0] === 'D') return `${q}, ${cl}: ${d.slice(1)}.`;
+      if (d[0] === 'N') return `En ${y(cs)} no hay extintor.`;
+      const tipo = c => { const f = filas.find(f => f.p.code === c), t = f && f.ins && canon({ tipos: Object.keys(CORTO) }, f.ins.tipo); return t ? c + ' (' + corto(t) + ')' : c; };
+      return `${n ? 'Los extintores ' : 'El extintor '}${y(cs.map(tipo))} no ${n ? 'cubren' : 'cubre'} clase ${ks.length < 2 ? ks[0] : ks.slice(0, -1).join(', ') + ' ni ' + ks[ks.length - 1]} por su tipo.`;
+    }).filter((x, i, l) => l.indexOf(x) === i).join(' ');
+  }
+
   // Para qué clases cuenta un apoyo escrito en la app: las que tienen la distancia confirmada
   function paraDeApoyo(ed, a) {
     const s = [];
@@ -271,17 +302,14 @@
     let txt = '';
     if (res === 'Hallazgo') {
       const sc = req.filter(k => cls[k] === 'Sin cubrir');
-      const lejos = sc.filter(k => filas.some(f => (f.m[k] || '').startsWith('[queda')));
-      txt = 'No hay un extintor que cubra, dentro del rango requerido: ' + sc.map(k => CLS_TXT[k]).join('; ') + '. ' +
-        (lejos.length ? 'Sí hay extintor que cubre, pero está fuera de la distancia: ' + lejos.map(k => 'clase ' + k).join(', ') + '. ' : '') +
-        (reg.length ? 'Extintores registrados: ' + reg.join('; ') + '.' : 'No tiene extintor propio ni de apoyo registrado.');
+      txt = 'Sin cubrir: ' + sc.map(k => CLS_TXT[k]).join('; ') + '. ' + (reg.length ? porque(ed, filas, sc) : 'No tiene extintor propio ni de apoyo registrado.');
     }
     const pend = [];
     if (sinInsp.length) pend.push('Esperando inspección de ' + sinInsp.join(', ') + '.');
     const supSin = [...new Set(filas.filter(f => f.p.rel !== 'Propio' && !f.ins && Object.keys(f.m).length).map(f => f.p.code))];
     if (supSin.length) pend.push('Esperando inspección del apoyo ' + supSin.join(', ') + '.');
     for (const f of filas) for (const [k, m] of Object.entries(f.m))
-      if (m[0] === '{' && m !== '{esperando inspección}' && cls[k] !== 'Cubierta') pend.push(f.p.code + ', clase ' + k + ': ' + m.slice(1, -1) + '.');
+      if (m[0] === '{' && m !== '{esperando inspección}' && cls[k] !== 'Cubierta') pend.push(f.p.code + ', clase ' + k + ': ' + falta1(ed, f, k) + '.');
     const fv = req.filter(k => cls[k] === 'Falta vecino');
     if (fv.length) pend.push('Falta indicar si hay un extintor de apoyo para ' + fv.map(k => 'clase ' + k).join(', ') + '.');
     return { res, cls, txt, falta: [...new Set(pend)].join(' '), sinInsp, faltan, ownOnly, req, propios: own.map(p => p.code), apoyos: sup, filas };
@@ -361,7 +389,7 @@
         const ms = fil(k).map(f => (f.p.rel === 'Propio' ? 'el propio ' : 'el apoyo ') + desc(f) + ' ' + f.m[k].slice(1, -1).replace(/^la capacidad no alcanza/, 'no tiene la capacidad mínima').replace(/^fuera/, 'queda fuera'));
         partes.push('Clase ' + k + ' sin cubrir: ' + (ms.length ? ms.join('; ') : 'no tiene extintor propio ni de apoyo') + '.');
       } else if (r.cls[k] === 'Pendiente') {
-        const ms = fil(k).filter(f => f.m[k][0] === '{').map(f => f.m[k] === '{esperando inspección}' ? 'esperando inspección de ' + f.p.code : f.p.code + ': ' + f.m[k].slice(1, -1));
+        const ms = fil(k).filter(f => f.m[k][0] === '{').map(f => f.m[k] === '{esperando inspección}' ? 'esperando inspección de ' + f.p.code : f.p.code + ': ' + falta1(ed, f, k));
         partes.push('Clase ' + k + ' pendiente' + (ms.length ? ': ' + [...new Set(ms)].join('; ') : ed.dato ? ': ' + ed.dato.replace(/\.$/, '') : '') + '.');
       } else if (r.cls[k] === 'Falta vecino') partes.push('Clase ' + k + ': falta indicar si hay un extintor de apoyo.');
     }
@@ -380,6 +408,6 @@
 
   // Capacidad guardada -> una de la lista ('Clase K' de versiones anteriores pasa a «Sin número o no se lee»)
   const capCanon = (fx, c) => { c = str(c); if (!c || fx.caps.some(x => x.n === c)) return c; const sn = fx.caps.find(x => /^Sin n/i.test(x.n)); return sn ? sn.n : ''; };
-  const api = { detSel, detRec, capCanon, canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
+  const api = { porque, detSel, detRec, capCanon, canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Reglas = api;
 })(typeof self !== 'undefined' ? self : this);

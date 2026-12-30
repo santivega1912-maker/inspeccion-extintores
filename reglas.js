@@ -68,7 +68,7 @@
 
   const NEED = ['Reglas', 'Datos ubicación', 'Datos edificación', 'Cobertura', 'Inspección', 'Edificaciones', 'Por completar'];
   async function readReglas(data, lib) {
-    const b = await readBook(data, lib, NEED);
+    const b = await readBook(data, lib, [...NEED, APP_SHEET]);
     const miss = NEED.filter(n => !b[n]);
     if (miss.length) throw new Error('Este archivo no es el de Selección y Recorrido: le faltan las hojas ' + miss.join(', ') + '.');
     const R = b['Reglas'], U = b['Datos ubicación'], E = b['Datos edificación'], C = b['Cobertura'], I = b['Inspección'], ED = b['Edificaciones'], PC = b['Por completar'];
@@ -121,7 +121,36 @@
       if (!e || !code) continue;
       pares.push({ e, code, rel: str(C.get('C' + r)), para: str(C.get('D' + r)), a: str(C.get('E' + r)), b: str(C.get('F' + r)), k: str(C.get('G' + r)) });
     }
-    return { v: 1, grupos, tipos, sel, mot, cubre, caps, ubic, edif, pares };
+    // «Datos de la app»: lo que se confirmó en campo y la app escribió en una descarga anterior.
+    // Para cada edificación que aparece ahí, reemplaza sus apoyos de Cobertura y su respuesta de Por completar.
+    const apExcel = {}, A = b[APP_SHEET];
+    if (A) for (let r = 6; r <= 5000; r++) {
+      const nombre = str(A.get('A' + r));
+      if (!nombre) { if (!str(A.get('A' + (r + 1))) && !str(A.get('A' + (r + 2)))) break; continue; }
+      const ed = edif.find(e => e.nombre === nombre); if (!ed) continue;
+      const x = apExcel[nombre] || (apExcel[nombre] = { apoyos: [], ning: {}, resp: {}, fecha: '' });
+      const code = str(A.get('B' + r)).toUpperCase();
+      if (code && code !== 'NINGUNO') x.apoyos.push({ code, a: str(A.get('D' + r)), b: str(A.get('E' + r)), k: str(A.get('F' + r)) });
+      for (const k of str(A.get('G' + r)).toUpperCase().split(/[^ABCK]+/).filter(Boolean)) x.ning[k] = true;
+      const f = A.get('H' + r), iso = typeof f === 'number' && f > 0 ? new Date(Math.round((f - 25569) * 864e5)).toISOString().slice(0, 10) : /^\d{4}-\d\d-\d\d/.test(str(f)) ? str(f).slice(0, 10) : '';
+      if (iso > x.fecha) x.fecha = iso;
+    }
+    for (const [nombre, x] of Object.entries(apExcel)) { const ed = edif.find(e => e.nombre === nombre);
+      for (const k of CLS) x.resp[k] = !!x.ning[k] || x.apoyos.some(a => paraDeApoyo(ed, a).includes(k)); }
+    return { v: 1, grupos, tipos, sel, mot, cubre, caps, ubic, edif, pares, apExcel };
+  }
+  const APP_SHEET = 'Datos de la app';
+  // Filas para «Datos de la app»: una por apoyo, o una con «Ninguno» si la edificación no tiene apoyos
+  function filasApp(fx, aps) {
+    const out = [];
+    for (const [nombre, x] of Object.entries(aps)) {
+      if (!x || !fx.edif.some(e => e.nombre === nombre)) continue;
+      const g = CLS.filter(k => x.ning && x.ning[k]).join(', '), f = x.fecha || '', src = x.fuente || 'App de inspección';
+      const dist = a => tramoDe(a) ? tramoTxt(tramoDe(a)) : 'Dato anterior: ' + viejoTxt(a);
+      if (!x.apoyos.length) out.push([nombre, 'Ninguno', '', '', '', '', g, f, src]);
+      x.apoyos.forEach((a, i) => out.push([nombre, a.code, dist(a), a.a || '', a.b || '', a.k || '', i ? '' : g, f, src]));
+    }
+    return out;
   }
 
   /* ---------- cálculo ---------- */
@@ -421,6 +450,6 @@
 
   // Capacidad guardada -> una de la lista ('Clase K' de versiones anteriores pasa a «Sin número o no se lee»)
   const capCanon = (fx, c) => { c = str(c); if (!c || fx.caps.some(x => x.n === c)) return c; const sn = fx.caps.find(x => /^Sin n/i.test(x.n)); return sn ? sn.n : ''; };
-  const api = { TRAMOS, TRAMO_ABK, tramoDe, tramoTxt, viejoTxt, porque, detSel, detRec, capCanon, canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
+  const api = { APP_SHEET, filasApp, TRAMOS, TRAMO_ABK, tramoDe, tramoTxt, viejoTxt, porque, detSel, detRec, capCanon, canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Reglas = api;
 })(typeof self !== 'undefined' ? self : this);

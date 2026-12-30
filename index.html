@@ -169,7 +169,7 @@ function edIndex() {
 const edsOf = code => (edIndex()?.byCode.get(code)) || [];
 const noOwnOf = z => (edIndex()?.noOwn.get(z)) || [];
 const edZone = ed => parseInt(ed.code, 10);
-const apOf = nombre => { const r = rrecs.get('ap|' + nombre); return r ? r.ap : null; };
+const apOf = nombre => { const r = rrecs.get('ap|' + nombre); if (r) return r.ap; const fx = FX(); return (fx && fx.apExcel && fx.apExcel[nombre]) || null; };
 const recOf = (i, ap) => { const fx = FX(), ed = fx.edif[i]; return Reglas.recorrido(fx, ed, insOf, ap !== undefined ? ap : apOf(ed.nombre)); };
 const recLabel = r => r.res === 'OK' ? 'OK' : r.res === 'Hallazgo' ? 'Hallazgo' : /^Esperando/.test(r.falta) ? 'Esperando inspección' : 'Pendiente';
 const recCls = l => l === 'OK' ? 'OK' : l === 'Hallazgo' ? 'HALL' : 'PEND';
@@ -194,6 +194,11 @@ function apState(i) {
     apd.set(ed.nombre, { i, apoyos, ning, touched: false });
   }
   return apd.get(ed.nombre);
+}
+// dos respuestas de apoyos son iguales si tienen los mismos apoyos con las mismas distancias y las mismas clases sin otro extintor
+function mismoAp(x, y) {
+  const k = ap => JSON.stringify([(ap.apoyos || []).map(a => [a.code, a.a || '', a.b || '', a.k || ''].join('|')).sort(), Reglas.CLS.filter(c => ap.ning && ap.ning[c])]);
+  return k(x || {}) === k(y || {});
 }
 function apFromState(st, ed) {
   const apoyos = st.apoyos.filter(a => a.code.trim()).map(a => ({ code: a.code.trim().toUpperCase(), a: a.a || '', b: a.b || '', k: a.k || '' }));
@@ -632,10 +637,19 @@ async function vSetup(list) {
     const f = ev.target.files[0]; if (!f) return;
     const m = $('smsg3'); m.textContent = 'Leyendo el Excel…';
     try {
-      const fx = await Reglas.readReglas(await f.arrayBuffer(), LIB);
+      const raw = await f.arrayBuffer();
+      const fx = await Reglas.readReglas(raw.slice(0), LIB);
       fx.file = f.name; fx.fecha = today();
       const fuera = EXT.filter(e => !fx.ubic[e.code]).length;
-      CAMP.reglas = fx; EDIDX = null; await cfgSet('camp:' + CAMP.nombre, CAMP);
+      // apoyos que este equipo tiene distintos de los que trae el Excel (de otro celular): se usa el más reciente y se avisa
+      const difX = [], difL = [];
+      for (const [nombre, x] of Object.entries(fx.apExcel || {})) {
+        const r = rrecs.get('ap|' + nombre); if (!r || mismoAp(r.ap, x)) continue;
+        const usaExcel = (x.fecha || '') > (r.fecha || '');
+        (usaExcel ? difX : difL).push(`${nombre} (Excel ${x.fecha || 'sin fecha'}, este celular ${r.fecha || 'sin fecha'})`);
+        if (usaExcel) { await tx('insp', 'readwrite', st => st.delete(CAMP.nombre + '|rec|' + r.key)); rrecs.delete(r.key); }
+      }
+      CAMP.reglas = fx; CAMP.reglasRaw = raw; EDIDX = null; apd = new Map(); await cfgSet('camp:' + CAMP.nombre, CAMP);
       let n = 0, cv = 0;
       for (const r of [...recs.values()]) {
         const e = BYID.get(r.id), u = e && fx.ubic[e.code];
@@ -644,7 +658,9 @@ async function vSetup(list) {
         if (!t0 || estado(r) === 'INCOMPLETO') continue;
         await saveRec({ ...r, tipo: t0, cap: fx.caps.some(c => c.n === u.cap0) ? u.cap0 : '', tipoDe: 'excel' }); n++;
       }
-      m.textContent = `Listo: ${Object.keys(fx.ubic).length} ubicaciones y ${fx.edif.length} edificaciones.` + (n ? ` Se tomó el tipo de ${n} extintores ya inspeccionados.` : '') + (cv ? ` ${cv} tipos guardados se pasaron al nombre nuevo (los que no son un tipo de extintor quedan sin tipo).` : '') + (fuera ? ` ${fuera} extintores de la lista no están en este Excel: su Selección queda como antes.` : '');
+      m.textContent = `Listo: ${Object.keys(fx.ubic).length} ubicaciones y ${fx.edif.length} edificaciones.` + (n ? ` Se tomó el tipo de ${n} extintores ya inspeccionados.` : '') + (cv ? ` ${cv} tipos guardados se pasaron al nombre nuevo (los que no son un tipo de extintor quedan sin tipo).` : '') + (fuera ? ` ${fuera} extintores de la lista no están en este Excel: su Selección queda como antes.` : '') +
+        (difX.length || difL.length ? ` Atención: en ${difX.length + difL.length} edificaciones los apoyos de este celular no coinciden con los del Excel, y se dejó el más reciente.` +
+          (difX.length ? ` Se usan los del Excel en: ${difX.join('; ')}.` : '') + (difL.length ? ` Se dejan los de este celular en: ${difL.join('; ')}.` : '') : '');
       ev.target.value = '';
     } catch (e) { m.textContent = 'No se pudo leer: ' + (e.message || e); }
   };
@@ -659,7 +675,7 @@ async function vSetup(list) {
       const list = await XlsxFill.readList(raw.slice(0), LIB);
       const { zip } = await XlsxFill.fillWorkbook(raw, [], LIB, { clearAll: true });
       const data = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
-      const camp = { nombre, inicio: today(), base: { name: f.name, date: today(), data }, list, exportTs: 0, reglas: (CAMP && CAMP.reglas) || null };
+      const camp = { nombre, inicio: today(), base: { name: f.name, date: today(), data }, list, exportTs: 0, reglas: (CAMP && CAMP.reglas) || null, reglasRaw: (CAMP && CAMP.reglasRaw) || null };
       await cfgSet('camp:' + nombre, camp); await cfgSet('camps', [...names, nombre]); await cfgSet('actual', nombre);
       // los apoyos con su distancia confirmada pasan a la nueva inspección; si cubren o no se vuelve a calcular con los tipos nuevos
       for (const r of [...rrecs.values()].filter(r => r.key.startsWith('ap|'))) {
@@ -721,7 +737,7 @@ function calcular(items, aitems) {
   for (const x of items) { const e = BYID.get(x.id); if (!e) continue; fecha.set(e.code, x.fecha); ins.set(e.code, { tipo: x.tipo === NOEXT ? NOEXT : Reglas.canon(fx, x.tipo), cap: x.cap || '' }); }
   const aps = new Map(aitems.map(a => [a.nombre, a.ap]));
   const insF = c => ins.get(c) || null;
-  const res = fx.edif.map(ed => ({ ed, r: Reglas.recorrido(fx, ed, insF, aps.get(ed.nombre) || null) }));
+  const res = fx.edif.map(ed => ({ ed, r: Reglas.recorrido(fx, ed, insF, aps.get(ed.nombre) || (fx.apExcel || {})[ed.nombre] || null) }));
   const fOf = codes => codes.map(c => fecha.get(c)).filter(Boolean).sort().pop() || null;
   const mp = mapRec(fx, CAMP.list), recorrido = [];
   // Varias edificaciones pueden compartir una fila de REGISTRO (p. ej. una oficina que se evalúa aparte):
@@ -767,6 +783,30 @@ function calcular(items, aitems) {
     { name: 'Detalle Recorrido', title: 'RECORRIDO POR EDIFICACIÓN (calculado por la app)', note: 'Cada clase dice quién la cubre: «Propio» (un extintor de la edificación) o «Apoyo» (otro extintor dentro del rango). Un solo extintor debe cumplir tipo, capacidad y distancia: las capacidades no se suman. «Falta vecino»: falta indicar si hay un extintor de apoyo.',
       header: ['Zona', 'Código', 'Edificación', 'Clases que exige', 'Clase A', 'Clase B', 'Clase C', 'Clase K', 'Capacidad mínima', 'Extintores propios', 'Apoyos y distancia confirmada', 'Recorrido', 'Argumento'], rows: det, widths: [7, 9, 28, 10, 13, 13, 13, 13, 22, 18, 28, 12, 75], color: { result: 11, rows: [12], cells: [4, 5, 6, 7] } }] };
 }
+const baseMsg = r => r.base2 && r.base2.blob ? ` También trae ${r.base2.name}, la base de Selección y Recorrido con lo confirmado en campo.` : r.base2 && r.base2.falta ? ' Para que el ZIP traiga también la base de Selección y Recorrido actualizada, cárgala otra vez en Inspecciones y vuelve a descargar.' : r.base2 && r.base2.error ? ' No se pudo generar la base de Selección y Recorrido: ' + r.base2.error : '';
+const baseName = () => `BASE_Seleccion_y_Recorrido_${CAMP.nombre}_${today()}.xlsx`;
+async function baseActualizada(items, aitems) {
+  const fx = FX(); if (!fx) return null;
+  if (!CAMP.reglasRaw) return { falta: true };
+  const insp = [];
+  for (const x of items) { const e = BYID.get(x.id); if (!e || !x.tipo || !fx.ubic[e.code]) continue;
+    const noext = x.tipo === NOEXT, tipo = noext ? '' : Reglas.canon(fx, x.tipo); if (!noext && !tipo) continue;
+    insp.push({ code: e.code, noext, tipo, cap: noext ? '' : Reglas.capCanon(fx, x.cap || ''), fecha: x.fecha || '' }); }
+  const aps = { ...(fx.apExcel || {}) };
+  for (const a of aitems) aps[a.nombre] = { ...a.ap, fecha: a.fecha };
+  const filas = Reglas.filasApp(fx, aps);
+  const r = await XlsxFill.fillBase(CAMP.reglasRaw.slice(0), insp, filas, LIB, Reglas.APP_SHEET);
+  const blob = await r.zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  return { blob, name: baseName(), insp: r.insp, filas: filas.length, eds: Object.keys(aps).length };
+}
+function leeme(b) {
+  return ['Contenido de esta carpeta', '',
+    `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx: el informe de la inspección, para presentar. Trae el registro, las hojas por zona, Detalle Selección y Detalle Recorrido, con links a la carpeta Fotos.`,
+    b && b.blob ? `${b.name}: la base de Selección y Recorrido, actualizada con lo que se confirmó en campo (${b.insp} tipos y capacidades en la hoja Inspección, y los apoyos y distancias de ${b.eds} edificaciones en la hoja «${Reglas.APP_SHEET}»). No es para presentar: es el archivo que se carga en la app (Inspecciones › Selección y Recorrido) para la próxima inspección o en otro celular. Al abrirlo, Excel recalcula; la vista previa del celular puede mostrar los resultados anteriores hasta que se abra en Excel.`
+      : b && b.falta ? 'No se incluyó la base de Selección y Recorrido: carga otra vez ese Excel en la app (Inspecciones › Selección y Recorrido) y vuelve a descargar.'
+      : b && b.error ? 'No se pudo generar la base de Selección y Recorrido: ' + b.error : '',
+    'Fotos: las fotos ordenadas por zona.', 'datos.json: los datos de la app, para juntar descargas de varios celulares.'].filter(Boolean).join('\r\n');
+}
 async function build(items, base, withFotos, msg, ritems = [], aitems = []) {
   const calc = FX() ? calcular(items, aitems) : null;
   const { zip: xz, missing, skipped, recMissing, recRows } = await XlsxFill.fillWorkbook(base, items.map(toFill), LIB,
@@ -774,6 +814,10 @@ async function build(items, base, withFotos, msg, ritems = [], aitems = []) {
   const xlsx = await xz.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   const z = new JSZip(), root = `Inspeccion ${CAMP.nombre}/`;
   z.file(root + `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx`, xlsx);
+  // Excel de Selección y Recorrido con lo confirmado en campo (la base para la próxima carga)
+  const base2 = await baseActualizada(items, aitems).catch(e => ({ error: e && e.message || String(e) }));
+  if (base2 && base2.blob) z.file(root + base2.name, base2.blob);
+  z.file(root + 'LEEME.txt', leeme(base2));
   z.file(root + 'datos.json', JSON.stringify({ app: 'inspeccion-extintores', version: 1, inspeccion: CAMP.nombre, exportado: new Date().toISOString(),
     registros: items.map(({ get, ...x }) => x), recorrido: ritems.map(({ get, ...x }) => x), apoyos: aitems }, null, 1));
   let ok = 0, fail = 0;
@@ -787,17 +831,17 @@ async function build(items, base, withFotos, msg, ritems = [], aitems = []) {
   }
   msg.textContent = 'Comprimiendo…';
   const data = await z.generateAsync({ type: 'blob' }, m => { msg.textContent = `Comprimiendo… ${m.percent.toFixed(0)} %`; });
-  return { data, xlsx, ok, fail, missing, skipped, calc, recLost: calc ? 0 : ritems.length && !recRows ? ritems.length : recMissing.length };
+  return { data, xlsx, ok, fail, missing, skipped, calc, base2, recLost: calc ? 0 : ritems.length && !recRows ? ritems.length : recMissing.length };
 }
 function vExport() {
   const done = doneRecs(), nf = done.reduce((n, r) => n + Object.keys(r.fotos || {}).length, 0);
   app.innerHTML = crumb([{ t: 'Zonas', to: { v: 'zonas' } }, { t: 'Descargar' }]) +
     `<h2>Descargar Excel y fotos</h2>
     <section class="box"><h3>${done.length} extintores inspeccionados · ${nf} fotos</h3>
-      <p class="hint">Se genera un ZIP con la carpeta «Inspeccion ${esc(CAMP.nombre)}», que trae el Excel lleno, la carpeta Fotos ordenada por zona (Fotos/Zona 07/07-26-69_ID.jpg) y un archivo datos.json para juntar descargas de varios equipos. Descomprímelo en OneDrive: cada inspección queda en su propia carpeta y los links del Excel apuntan a su carpeta Fotos.</p>
+      <p class="hint">Se genera un ZIP con la carpeta «Inspeccion ${esc(CAMP.nombre)}», que trae el Excel lleno para presentar, la base de Selección y Recorrido actualizada con lo confirmado en campo (BASE_Seleccion_y_Recorrido…, para cargarla otra vez en la app), la carpeta Fotos ordenada por zona (Fotos/Zona 07/07-26-69_ID.jpg), un archivo datos.json para juntar descargas de varios equipos y un LEEME.txt que explica cada archivo. Descomprímelo en OneDrive: cada inspección queda en su propia carpeta y los links del Excel apuntan a su carpeta Fotos.</p>
       <p class="hint">Se escribe sobre el Excel base de este equipo de la inspección ${esc(CAMP.nombre)}. Si en el Excel ya hay una inspección más reciente de un extintor, se conserva la más reciente.</p></section>
     <section class="box"><label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="wf" checked style="width:22px;height:22px"> Incluir las fotos</label></section>
-    <div class="top"><button class="btn" id="dl">Descargar ZIP</button><button class="btn sec" id="dlx">Solo el Excel</button></div>
+    <div class="top"><button class="btn" id="dl">Descargar ZIP</button><button class="btn sec" id="dlx">Solo el Excel para presentar</button></div>
     <p id="xmsg" class="hint"></p>`;
   $('dl').onclick = () => exportar(true); $('dlx').onclick = () => exportar(false);
 }
@@ -810,7 +854,7 @@ async function exportar(asZip) {
     const r = await build(items, CAMP.base.data.slice(0), asZip && $('wf').checked, msg, ritems, aitems);
     const out = asZip ? await saveFile(r.data, `Inspeccion_${CAMP.nombre}_${today()}.zip`) : await saveFile(r.xlsx, `Herramienta_Inspeccion_Extintores_${CAMP.nombre}.xlsx`);
     if (asZip && $('wf').checked && !RO()) { CAMP.exportTs = Date.now(); await cfgSet('camp:' + CAMP.nombre, CAMP); }
-    msg.textContent = `${out} ${items.length} extintores` + (asZip && $('wf').checked ? `, ${r.ok} fotos.` : '.') + (r.fail ? ` ${r.fail} fotos no se encontraron en el equipo.` : '') + (r.skipped.length ? ` ${r.skipped.length} no se escribieron porque el Excel tenía una inspección más reciente.` : '') + (r.calc ? sumCalc(r.calc) : ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel: cámbialo por el nuevo en Inspecciones.` : '');
+    msg.textContent = `${out} ${items.length} extintores` + (asZip && $('wf').checked ? `, ${r.ok} fotos.` : '.') + (r.fail ? ` ${r.fail} fotos no se encontraron en el equipo.` : '') + (r.skipped.length ? ` ${r.skipped.length} no se escribieron porque el Excel tenía una inspección más reciente.` : '') + (r.calc ? sumCalc(r.calc) : ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel: cámbialo por el nuevo en Inspecciones.` : '') + (asZip ? baseMsg(r) : '');
   } catch (e) { msg.textContent = 'No se pudo generar: ' + (e && e.message || e); }
   finally { btns.forEach(b => b.disabled = false); }
 }
@@ -839,8 +883,9 @@ async function juntar() {
     const offerR = x => { const cur = bestR.get(x.key);
       if (cur && (x.fecha < cur.fecha || (x.fecha === cur.fecha && (x.ts || 0) <= (cur.ts || 0)))) return;
       bestR.set(x.key, x); };
-    const bestA = new Map();
+    const bestA = new Map(), apDifS = new Set();
     const offerA = x => { const cur = bestA.get(x.key);
+      if (cur && !mismoAp(cur.ap, x.ap)) apDifS.add(x.nombre || x.key.slice(3));
       if (cur && (x.fecha < cur.fecha || (x.fecha === cur.fecha && (x.ts || 0) <= (cur.ts || 0)))) return;
       bestA.set(x.key, x); };
     if ($('mine').checked) { localItems().forEach(offer); localRecItems().forEach(offerR); localApItems().forEach(offerA); }
@@ -856,10 +901,12 @@ async function juntar() {
       for (const x of d.recorrido || []) offerR({ ...x, paths: x.paths || {}, get: async () => { const e = z.file(pre + x.paths.F); return e ? await e.async('blob') : null; } });
     }
     const items = [...best.values()], ritems = [...bestR.values()], aitems = [...bestA.values()];
+    const apDif = [...apDifS].map(n => { const a = bestA.get('ap|' + n); return a ? `${n} (${a.fecha})` : n; });
     const r = await build(items, CAMP.base.data.slice(0), true, msg, ritems, aitems);
     const out = await saveFile(r.data, `Inspeccion_${CAMP.nombre}_conjunto_${today()}.zip`);
     if ($('mine').checked && !RO()) { CAMP.exportTs = Date.now(); await cfgSet('camp:' + CAMP.nombre, CAMP); }
-    msg.textContent = `${out} ${items.length} extintores de ${total} inspecciones leídas` + (conflicts ? ` (${conflicts} repetidas, se dejó la más reciente)` : '') + `, ${r.ok} fotos.` + (r.calc ? sumCalc(r.calc) : ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.fail ? ` ${r.fail} fotos no venían en los ZIP.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel.` : '');
+    msg.textContent = `${out} ${items.length} extintores de ${total} inspecciones leídas` + (conflicts ? ` (${conflicts} repetidas, se dejó la más reciente)` : '') + `, ${r.ok} fotos.` + (r.calc ? sumCalc(r.calc) : ritems.length ? ` Recorrido: ${ritems.length} registros.` : '') + (r.fail ? ` ${r.fail} fotos no venían en los ZIP.` : '') + (r.recLost ? ` ${r.recLost} registros de recorrido no caben en este Excel.` : '') +
+      (apDif.length ? ` Atención: en ${apDif.length} edificaciones los celulares tienen apoyos distintos; se dejó el más reciente: ${apDif.join('; ')}.` : '') + baseMsg(r);
   } catch (e) { msg.textContent = 'No se pudo juntar: ' + (e && e.message || e); }
   finally { $('mg').disabled = false; }
 }

@@ -401,6 +401,17 @@
     return { quien, capMin, arg: partes.join(' ') };
   }
 
+  /* Distancia de un apoyo en un solo tramo (sin clases). Cada tramo equivale a las respuestas por clase que usa el cálculo. */
+  const TRAMOS = [['9', '9,15 m o menos'], ['15', 'Más de 9,15 m y hasta 15,25 m'], ['22', 'Más de 15,25 m y hasta 22,7 m'], ['lejos', 'Más de 22,7 m']];
+  const TRAMO_ABK = { '9': { a: 'Sí', b: '9,15 m o menos', k: 'Sí' }, '15': { a: 'Sí', b: 'Entre 9,15 y 15,25 m', k: 'No' },
+    '22': { a: 'Sí', b: 'Más de 15,25 m', k: 'No' }, lejos: { a: 'No', b: 'Más de 15,25 m', k: 'No' } };
+  // tramo de un apoyo guardado: solo si sus respuestas son exactamente las de un tramo (las de versiones anteriores, por clase, no se adivinan)
+  const tramoDe = x => { for (const [t, v] of Object.entries(TRAMO_ABK)) if ((x.a || '') === v.a && (x.b || '') === v.b && (x.k || '') === v.k) return t; return ''; };
+  const tramoTxt = t => (TRAMOS.find(x => x[0] === t) || [, ''])[1];
+  // respuestas por clase de versiones anteriores, en texto
+  const viejoTxt = x => [x.a && 'clase A ' + (x.a === 'Sí' ? 'a 22,7 m o menos' : x.a === 'No' ? 'a más de 22,7 m' : x.a.toLowerCase()), x.b && 'clase B ' + x.b.toLowerCase(),
+    x.k && 'clase K ' + (x.k === 'Sí' ? 'a 9,15 m o menos' : x.k === 'No' ? 'a más de 9,15 m' : x.k.toLowerCase())].filter(Boolean).join('; ');
+
   function distancia(ed, k) {
     if (k === 'A') return '22,7 m o menos caminando';
     if (k === 'K') return '9,15 m o menos de la cocina';
@@ -410,6 +421,6 @@
 
   // Capacidad guardada -> una de la lista ('Clase K' de versiones anteriores pasa a «Sin número o no se lee»)
   const capCanon = (fx, c) => { c = str(c); if (!c || fx.caps.some(x => x.n === c)) return c; const sn = fx.caps.find(x => /^Sin n/i.test(x.n)); return sn ? sn.n : ''; };
-  const api = { porque, detSel, detRec, capCanon, canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
+  const api = { TRAMOS, TRAMO_ABK, tramoDe, tramoTxt, viejoTxt, porque, detSel, detRec, capCanon, canon, lista, cubreOf, readReglas, seleccion, recorrido, apoyosFijos, paraDeApoyo, distancia, CLS, CLS_TXT, B_OPTS, NOEXT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Reglas = api;
 })(typeof self !== 'undefined' ? self : this);

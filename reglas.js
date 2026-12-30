@@ -223,8 +223,8 @@
   // Dato que falta, en palabras
   function falta1(ed, f, k) {
     const m = f.m[k].slice(1, -1), kd = k === 'C' && ed.distC !== 'La de clase B' ? 'A' : k === 'C' ? 'B' : k;
-    if (m === 'propio' || m === 'falta la distancia') return 'su tipo sí cubre esa clase, pero falta confirmar si queda ' + (kd === 'A' ? 'a 22,7 m o menos' : 'a 9,15 m o menos');
-    if (m === 'falta la capacidad, por la distancia') return 'su tipo sí cubre esa clase, pero queda entre 9,15 y 15,25 m y falta ver en la etiqueta si tiene ' + ed.minB15 + '-B o más';
+    if (m === 'propio' || m === 'falta la distancia') return 'el tipo sí cubre esa clase, pero falta confirmar la distancia: ' + (kd === 'A' ? 'a 22,7 m o menos' : 'a 9,15 m o menos');
+    if (m === 'falta la capacidad, por la distancia') return 'el tipo sí cubre esa clase, pero la distancia es de 9,15 a 15,25 m: falta ver en la etiqueta si la capacidad es ' + ed.minB15 + '-B o más';
     return m;
   }
   /* Por qué los extintores registrados no dejan cubiertas esas clases: separa los que no cubren la clase por su tipo
@@ -308,8 +308,10 @@
     if (sinInsp.length) pend.push('Esperando inspección de ' + sinInsp.join(', ') + '.');
     const supSin = [...new Set(filas.filter(f => f.p.rel !== 'Propio' && !f.ins && Object.keys(f.m).length).map(f => f.p.code))];
     if (supSin.length) pend.push('Esperando inspección del apoyo ' + supSin.join(', ') + '.');
+    const gp = new Map(); // un solo texto para los extintores a los que les falta lo mismo
     for (const f of filas) for (const [k, m] of Object.entries(f.m))
-      if (m[0] === '{' && m !== '{esperando inspección}' && cls[k] !== 'Cubierta') pend.push(f.p.code + ', clase ' + k + ': ' + falta1(ed, f, k) + '.');
+      if (m[0] === '{' && m !== '{esperando inspección}' && cls[k] !== 'Cubierta') { const t = ', clase ' + k + ': ' + falta1(ed, f, k) + '.'; gp.set(t, [...new Set([...(gp.get(t) || []), f.p.code])]); }
+    for (const [t, cs] of gp) pend.push((cs.length < 2 ? cs[0] : cs.slice(0, -1).join(', ') + ' y ' + cs[cs.length - 1]) + t);
     const fv = req.filter(k => cls[k] === 'Falta vecino');
     if (fv.length) pend.push('Falta indicar si hay un extintor de apoyo para ' + fv.map(k => 'clase ' + k).join(', ') + '.');
     return { res, cls, txt, falta: [...new Set(pend)].join(' '), sinInsp, faltan, ownOnly, req, propios: own.map(p => p.code), apoyos: sup, filas };

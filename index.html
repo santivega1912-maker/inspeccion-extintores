@@ -203,13 +203,16 @@ function mismoAp(x, y) {
 function apFromState(st, ed) {
   const apoyos = st.apoyos.filter(a => a.code.trim()).map(a => ({ code: a.code.trim().toUpperCase(), a: a.a || '', b: a.b || '', k: a.k || '' }));
   const resp = {};
-  for (const k of Reglas.CLS) resp[k] = !!st.ning[k] || apoyos.some(a => Reglas.paraDeApoyo(ed, a).includes(k));
+  const ais = c => { const u = FX() && FX().ubic[c]; return !!(u && u.aislada); };
+  for (const k of Reglas.CLS) resp[k] = !!st.ning[k] || apoyos.some(a => !ais(a.code) && Reglas.paraDeApoyo(ed, a).includes(k));
   return { apoyos, resp, ning: { ...st.ning } };
 }
 function apStatus(a, fila, need) {
   const code = a.code.trim().toUpperCase();
   if (!code) return '<span class="w">Escribe el código o busca por el nombre de la ubicación.</span>';
   if (!BYCODE.has(code)) return '<span class="n">No se encontró ese extintor: escribe el código o parte del nombre y elige uno de la lista.</span>';
+  const u = FX() && FX().ubic[code];
+  if (u && u.aislada) return '<span class="n">Por estar usualmente aislada, no cuenta como apoyo.</span>';
   if (!fila) return '';
   if (!fila.ins) return `<span class="w">Esperando inspección de ${esc(code)}.</span>`;
   const parts = need.filter(k => fila.m[k]).map(k => { const m = fila.m[k];
@@ -235,7 +238,8 @@ const normTxt = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g
 function sugList(q, zone) {
   const w = normTxt(q).split(/\s+/).filter(Boolean); if (!w.length) return [];
   const zn = (CAMP && CAMP.list && CAMP.list.zones) || {};
-  const hit = EXT.filter(e => { const t = normTxt(e.code + ' ' + e.area + ' ' + (zn[e.zone] || '')); return w.every(x => t.includes(x)); });
+  const ais = c => { const u = FX() && FX().ubic[c]; return !!(u && u.aislada); };
+  const hit = EXT.filter(e => !ais(e.code)).filter(e => { const t = normTxt(e.code + ' ' + e.area + ' ' + (zn[e.zone] || '')); return w.every(x => t.includes(x)); });
   if (hit.length === 1 && hit[0].code === q.trim().toUpperCase()) return [];
   return hit.sort((a, b) => (a.zone === zone ? 0 : 1) - (b.zone === zone ? 0 : 1) || a.code.localeCompare(b.code)).slice(0, 8);
 }
@@ -245,6 +249,7 @@ function recBox(i) {
   const need = r.req.filter(k => r.ownOnly[k] === 'No');
   const lbl = recLabel(r);
   let h = `<div class="res r-${recCls(lbl)}"><b>Recorrido: ${esc(lbl)}</b>${r.res === 'Hallazgo' ? '<br>' + esc(r.txt) : ''}${r.res !== 'OK' && r.falta ? '<br>' + esc(r.falta) : ''}</div>`;
+  if (r.aislada) return r.res === 'Hallazgo' ? h : h + '<p class="hint" style="margin-top:10px">Por estar usualmente aislada, solo cuenta su propio extintor: no recibe apoyos de otras ubicaciones ni sirve de apoyo para ellas.</p>';
   if (need.length) {
     const askA = need.includes('A') || (need.includes('C') && ed.distC !== 'La de clase B');
     const askB = need.includes('B') || (need.includes('C') && ed.distC === 'La de clase B');

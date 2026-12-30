@@ -90,6 +90,7 @@
     if (!tipos.length || !grupos.length) throw new Error('No se encontró la tabla de Selección en la hoja Reglas.');
     // Ubicaciones (Datos ubicación y la misma fila de Inspección)
     const ubic = {};
+    let colAis = ''; for (let c = 1; c <= 40; c++) if (/aislad/i.test(str(U.get(colName(c) + 5)))) { colAis = colName(c); break; }
     for (let r = 6; r <= 2000; r++) {
       const code = str(U.get('A' + r)); if (!code) { if (!str(U.get('A' + (r + 1)))) break; continue; }
       const ic = str(I.get('A' + r)) === code ? r : null;
@@ -97,7 +98,7 @@
       ubic[code] = { nombre: str(U.get('B' + r)), grupo: str(U.get('D' + r)), clases: str(U.get('E' + r)), minA: +U.get('F' + r) || 0, minB: +U.get('G' + r) || 0,
         minK: /K/i.test(str(U.get('H5'))) ? +String(U.get('H' + r)).replace(',', '.') || 0 : 0,
         req: ic ? str(I.get('D' + r)) : '', edif: ic ? str(I.get('L' + r)) : '', fijo: ic && !fijoF && fijoV ? fijoV : '',
-        tipo0: ic ? (str(I.get('M' + r)).toLowerCase() === 'sí' && /NO HAY EXTINTOR/i.test(str(I.get('M5'))) ? NOEXT : str(I.get('E' + r))) : '', cap0: ic ? str(I.get('F' + r)) : '' };
+        aislada: !!colAis && /^s[ií]/i.test(str(U.get(colAis + r))), tipo0: ic ? (str(I.get('M' + r)).toLowerCase() === 'sí' && /NO HAY EXTINTOR/i.test(str(I.get('M5'))) ? NOEXT : str(I.get('E' + r))) : '', cap0: ic ? str(I.get('F' + r)) : '' };
     }
     // Edificaciones y qué respondió el usuario en «Por completar» por clase
     const edif = [];
@@ -111,7 +112,7 @@
         else if (/IF\(TRUE,"Sin cubrir"/.test(f)) resp[k] = true;
       });
       edif.push({ nombre, code: str(E.get('B' + r)), zona: str(E.get('C' + r)), clases: str(E.get('F' + r)), minA: +E.get('G' + r) || 0, minB9: +E.get('H' + r) || 0, minB15: +E.get('I' + r) || 0,
-        dato: str(E.get('N' + r)), distC: str(E.get('P' + r)), resp, minK: /K/i.test(str(E.get('Q5'))) ? +String(E.get('Q' + r)).replace(',', '.') || 0 : 0 });
+        aislada: /aislad/i.test(str(E.get('R5'))) && /^s[ií]/i.test(str(E.get('R' + r))), dato: str(E.get('N' + r)), distC: str(E.get('P' + r)), resp, minK: /K/i.test(str(E.get('Q5'))) ? +String(E.get('Q' + r)).replace(',', '.') || 0 : 0 });
     }
     // Pares edificación y ubicación (propios y apoyos)
     const pares = [];
@@ -136,7 +137,7 @@
       if (iso > x.fecha) x.fecha = iso;
     }
     for (const [nombre, x] of Object.entries(apExcel)) { const ed = edif.find(e => e.nombre === nombre);
-      for (const k of CLS) x.resp[k] = !!x.ning[k] || x.apoyos.some(a => paraDeApoyo(ed, a).includes(k)); }
+      for (const k of CLS) x.resp[k] = !!x.ning[k] || x.apoyos.some(a => !(ubic[a.code] && ubic[a.code].aislada) && paraDeApoyo(ed, a).includes(k)); }
     // el Excel ya trae fórmulas que usan «Datos de la app» (versión 14 en adelante)
     const appListo = /se tiene en cuenta/i.test(str(C.get('AF5')));
     return { v: 1, grupos, tipos, sel, mot, cubre, caps, ubic, edif, pares, apExcel, appListo };
@@ -146,7 +147,7 @@
   function filasApp(fx, aps) {
     const out = [];
     for (const [nombre, x] of Object.entries(aps)) {
-      if (!x || !fx.edif.some(e => e.nombre === nombre)) continue;
+      const ed0 = x && fx.edif.find(e => e.nombre === nombre); if (!ed0 || ed0.aislada) continue;
       const g = CLS.filter(k => x.ning && x.ning[k]).join(', '), f = x.fecha || '', src = x.fuente || 'App de inspección';
       const dist = a => tramoDe(a) ? tramoTxt(tramoDe(a)) : 'Dato anterior: ' + viejoTxt(a);
       if (!x.apoyos.length) out.push([nombre, 'Ninguno', '', '', '', '', g, f, src]);
@@ -201,6 +202,7 @@
 
   // Motivo por clase de un par edificación-extintor: 'Sí', '[no ...]' o '{pendiente ...}'
   function motivo(fx, ed, p, k, ins) {
+    if (p.rel !== 'Propio' && fx.ubic[p.code] && fx.ubic[p.code].aislada) return '[aislada]';
     const tipo = ins ? canon(fx, ins.tipo) : '';
     if (!tipo) {
       // ya se sabe que queda fuera de la distancia para esa clase: no la cubre, aunque falte el tipo o la inspección
@@ -265,13 +267,14 @@
     for (const k of ks) {
       const c = new Map();
       for (const f of filas) { const m = f.m[k]; if (!m) continue;
-        const d = /^\[queda a más de/.test(m) ? 'L' + m.slice(7, -1) : m === '[fuera de la distancia]' ? 'F' : /capacidad no alcanza/.test(m) ? 'K' : m === '[no hay extintor]' ? 'N' : m[0] === '{' ? 'D' + falta1(ed, f, k) : m === 'Sí' ? '' : 'T';
+        const d = m === '[aislada]' ? 'I' : /^\[queda a más de/.test(m) ? 'L' + m.slice(7, -1) : m === '[fuera de la distancia]' ? 'F' : /capacidad no alcanza/.test(m) ? 'K' : m === '[no hay extintor]' ? 'N' : m[0] === '{' ? 'D' + falta1(ed, f, k) : m === 'Sí' ? '' : 'T';
         if (d) c.set(d, [...new Set([...(c.get(d) || []), f.p.code])]); }
       for (const [d, cs] of c) { const key = d + '|' + cs.join(','); if (!g.has(key)) g.set(key, { d, cs, ks: [] }); g.get(key).ks.push(k); }
     }
-    const ord = 'LFKDTN';
+    const ord = 'ILFKDTN';
     return [...g.values()].sort((a, b) => ord.indexOf(a.d[0]) - ord.indexOf(b.d[0])).map(({ d, cs, ks }) => {
       const n = cs.length > 1, q = (n ? 'Los extintores ' : 'El extintor ') + y(cs), cl = 'clase ' + y(ks);
+      if (d[0] === 'I') return `${n ? 'Las ubicaciones ' : 'La ubicación '}${y(cs)}, por estar usualmente ${n ? 'aisladas' : 'aislada'}, no ${n ? 'cuentan' : 'cuenta'} como apoyo.`;
       if (d[0] === 'L') return `${q} sí ${n ? 'cubren' : 'cubre'} ${cl} por su tipo, pero ${n ? 'quedan' : 'queda'} ${d.slice(1)}.`;
       if (d[0] === 'F') return `${q} ${n ? 'quedan' : 'queda'} fuera de la distancia para ${cl}, y falta su tipo.`;
       if (d[0] === 'K') return `${q} sí ${n ? 'cubren' : 'cubre'} ${cl} por su tipo, pero su capacidad no alcanza.`;
@@ -308,9 +311,12 @@
   function recorrido(fx, ed, insOf, ap) {
     const req = CLS.filter(k => has(ed.clases, k));
     const own = fx.pares.filter(p => p.e === ed.nombre && p.rel === 'Propio');
-    const sup = ap ? ap.apoyos.filter(a => a.code).map(a => ({ e: ed.nombre, code: a.code, rel: 'Apoyo', para: paraDeApoyo(ed, a), a: a.a || '', b: a.b || '', k: a.k || '' }))
+    const aislada = !!ed.aislada || own.length > 0 && own.every(p => fx.ubic[p.code] && fx.ubic[p.code].aislada);
+    const sup = aislada ? [] : ap ? ap.apoyos.filter(a => a.code).map(a => ({ e: ed.nombre, code: a.code, rel: 'Apoyo', para: paraDeApoyo(ed, a), a: a.a || '', b: a.b || '', k: a.k || '' }))
                    : fx.pares.filter(p => p.e === ed.nombre && p.rel !== 'Propio');
-    const resp = ap ? ap.resp || {} : ed.resp;
+    // respuesta por clase: «no hay otro» o un apoyo que responde por esa clase (los apoyos aislados no cuentan como respuesta)
+    const ais = c => !!(fx.ubic[c] && fx.ubic[c].aislada);
+    const resp = aislada ? Object.fromEntries(CLS.map(k => [k, true])) : ap ? (ap.ning ? Object.fromEntries(CLS.map(k => [k, !!ap.ning[k] || sup.some(p => !ais(p.code) && has(p.para, k))])) : ap.resp || {}) : ed.resp;
     const filas = [...own, ...sup].map(p => {
       const ins = insOf(p.code), m = {};
       for (const k of req) if (has(p.para, k)) m[k] = motivo(fx, ed, p, k, ins);
@@ -345,7 +351,10 @@
     for (const [t, cs] of gp) pend.push((cs.length < 2 ? cs[0] : cs.slice(0, -1).join(', ') + ' y ' + cs[cs.length - 1]) + t);
     const fv = req.filter(k => cls[k] === 'Falta vecino');
     if (fv.length) pend.push('Falta indicar si hay un extintor de apoyo para ' + fv.map(k => 'clase ' + k).join(', ') + '.');
-    return { res, cls, txt, falta: [...new Set(pend)].join(' '), sinInsp, faltan, ownOnly, req, propios: own.map(p => p.code), apoyos: sup, filas };
+    const supAis = [...new Set(sup.filter(p => ais(p.code)).map(p => p.code))];
+    if (fv.length && supAis.length) pend.push((supAis.length > 1 ? 'Las ubicaciones ' : 'La ubicación ') + supAis.join(', ') + ', por estar usualmente ' + (supAis.length > 1 ? 'aisladas, no cuentan' : 'aislada, no cuenta') + ' como apoyo.');
+    if (aislada && txt) txt += ' Por estar usualmente aislada, solo cuenta su propio extintor: no recibe apoyos.';
+    return { res, cls, txt, aislada, falta: [...new Set(pend)].join(' '), sinInsp, faltan, ownOnly, req, propios: own.map(p => p.code), apoyos: sup, filas };
   }
 
 
@@ -419,15 +428,17 @@
     // Sin cubrir, pendientes y falta vecino
     for (const k of r.req) {
       if (r.cls[k] === 'Sin cubrir') {
-        const ms = fil(k).map(f => (f.p.rel === 'Propio' ? 'el propio ' : 'el apoyo ') + desc(f) + ' ' + f.m[k].slice(1, -1).replace(/^la capacidad no alcanza/, 'no tiene la capacidad mínima').replace(/^fuera/, 'queda fuera'));
+        const ms = fil(k).map(f => (f.p.rel === 'Propio' ? 'el propio ' : 'el apoyo ') + desc(f) + ' ' + (f.m[k] === '[aislada]' ? 'no cuenta como apoyo, por estar usualmente aislada' : f.m[k].slice(1, -1)).replace(/^la capacidad no alcanza/, 'no tiene la capacidad mínima').replace(/^fuera/, 'queda fuera'));
         partes.push('Clase ' + k + ' sin cubrir: ' + (ms.length ? ms.join('; ') : 'no tiene extintor propio ni de apoyo') + '.');
       } else if (r.cls[k] === 'Pendiente') {
         const ms = fil(k).filter(f => f.m[k][0] === '{').map(f => f.m[k] === '{esperando inspección}' ? 'esperando inspección de ' + f.p.code : f.p.code + ': ' + falta1(ed, f, k));
         partes.push('Clase ' + k + ' pendiente' + (ms.length ? ': ' + [...new Set(ms)].join('; ') : ed.dato ? ': ' + ed.dato.replace(/\.$/, '') : '') + '.');
-      } else if (r.cls[k] === 'Falta vecino') partes.push('Clase ' + k + ': falta indicar si hay un extintor de apoyo.');
+      } else if (r.cls[k] === 'Falta vecino') { const ai = fil(k).filter(f => f.m[k] === '[aislada]').map(f => f.p.code);
+        partes.push('Clase ' + k + ': falta indicar si hay un extintor de apoyo' + (ai.length ? ' (' + yList(ai) + ', por estar usualmente ' + (ai.length > 1 ? 'aisladas, no cuentan' : 'aislada, no cuenta') + ' como apoyo)' : '') + '.'); }
     }
     const sinCap = r.req.some(k => k !== 'C' && r.cls[k] === 'Cubierta' && fil(k).some(f => f.m[k] === 'Sí' && f.ins && units(fx, f.ins.cap).a === ''));
     if (sinCap) partes.push('No se cuenta con dato de capacidad.');
+    if (r.aislada) partes.push('Por estar usualmente aislada, solo cuenta su propio extintor: no recibe apoyos.');
     partes.push(FIN[r.res] || r.res + '.');
     return { quien, capMin, arg: partes.join(' ') };
   }

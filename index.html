@@ -64,7 +64,7 @@ textarea{min-height:70px;resize:vertical}
 .p-OK{background:var(--okbg);color:var(--ok)}.p-HALL{background:var(--badbg);color:var(--bad)}
 .res{margin-top:8px;padding:10px 12px;border-radius:10px;font-size:15px}.res.r-OK{background:var(--okbg)}.res.r-HALL{background:var(--badbg)}.res.r-PEND{background:var(--warnbg)}
 .apo{border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px}
-.apo .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.apo .row input[type=text]{flex:1;min-width:9em;margin-top:0}
+.apo .sug .item{padding:8px 10px;margin-top:6px}.apo .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.apo .row input[type=text]{flex:1;min-width:9em;margin-top:0}
 .ck{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px}.ck input{width:22px;height:22px;flex:none}
 .st{font-size:14px;margin-top:4px}.st .y{color:var(--ok)}.st .n{color:var(--bad)}.st .w{color:var(--warn)}
 :focus-visible{outline:3px solid #1240e0;outline-offset:2px}
@@ -203,20 +203,37 @@ function apFromState(st, ed) {
 }
 function apStatus(a, fila, need) {
   const code = a.code.trim().toUpperCase();
-  if (!code) return '<span class="w">Escribe el código del extintor.</span>';
-  if (!BYCODE.has(code)) return '<span class="n">Ese código no está en la lista de extintores.</span>';
+  if (!code) return '<span class="w">Escribe el código o busca por el nombre de la ubicación.</span>';
+  if (!BYCODE.has(code)) return '<span class="n">No se encontró ese extintor: escribe el código o parte del nombre y elige uno de la lista.</span>';
   if (!fila) return '';
   if (!fila.ins) return `<span class="w">Esperando inspección de ${esc(code)}.</span>`;
   const parts = need.filter(k => fila.m[k]).map(k => { const m = fila.m[k];
     if (m === 'Sí') return `<span class="y">Cubre clase ${k}.</span>`;
     if (m[0] === '[') return `<span class="n">No cubre clase ${k}: ${esc(m.slice(1, -1))}${m === '[no cubre esa clase]' ? ' (es ' + esc(fila.ins.tipo) + ')' : ''}.</span>`;
     return `<span class="w">Clase ${k}: ${esc(m.slice(1, -1))}.</span>`; });
-  return parts.length ? parts.join(' ') : `<span class="w">Confirma la distancia.</span>`;
+  return parts.length ? parts.join(' ') : `<span class="w">Elige la distancia.</span>`;
 }
 const distSel = (key, kind, val, opts) => {
   const all = val && !opts.some(o => o[0] === val) ? [...opts, [val, val]] : opts;
   return `<select data-${kind}="${key}">${all.map(([v, t]) => `<option value="${esc(v)}" ${v === (val || '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
 };
+// una sola lista de distancia; si el apoyo trae respuestas por clase de antes que no son un tramo, se muestran tal cual hasta que se elija uno
+function tramoSel(key, a, askK) {
+  const t = Reglas.tramoDe(a), old = !t && (a.a || a.b || a.k) ? Reglas.viejoTxt(a) : '';
+  const opts = [['', '¿A qué distancia está?'], ...(old ? [['__old', 'Dato anterior: ' + old]] : []), ...Reglas.TRAMOS.map(([v, x]) => [v, x + (v === 'lejos' ? ' (no sirve de apoyo)' : '')])];
+  const cur = t || (old ? '__old' : '');
+  return `<select data-apt="${key}">${opts.map(([v, x]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+    <p class="hint" style="margin-top:4px">Distancia caminando desde el extintor${askK ? ' hasta la cocina' : ' hasta la edificación'}.</p>`;
+}
+// búsqueda de extintores por código o por nombre de la ubicación
+const normTxt = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+function sugList(q, zone) {
+  const w = normTxt(q).split(/\s+/).filter(Boolean); if (!w.length) return [];
+  const zn = (CAMP && CAMP.list && CAMP.list.zones) || {};
+  const hit = EXT.filter(e => { const t = normTxt(e.code + ' ' + e.area + ' ' + (zn[e.zone] || '')); return w.every(x => t.includes(x)); });
+  if (hit.length === 1 && hit[0].code === q.trim().toUpperCase()) return [];
+  return hit.sort((a, b) => (a.zone === zone ? 0 : 1) - (b.zone === zone ? 0 : 1) || a.code.localeCompare(b.code)).slice(0, 8);
+}
 function recBox(i) {
   const fx = FX(), ed = fx.edif[i], st = apState(i);
   const r = recOf(i, st.touched ? apFromState(st, ed) : undefined);
@@ -236,10 +253,8 @@ function recBox(i) {
     st.apoyos.forEach((a, j) => {
       const key = i + '|' + j, code = a.code.trim().toUpperCase();
       const fila = r.filas.find(f => f.p.rel !== 'Propio' && f.p.code === code);
-      h += `<div class="apo"><div class="row"><input type="text" list="codes" autocomplete="off" autocapitalize="characters" data-apc="${key}" value="${esc(a.code)}" placeholder="Código, ej. 05-X-49"><button type="button" class="btn sec" data-apdel="${key}">Quitar</button></div>
-        ${askA ? distSel(key, 'apa', a.a, [['', 'Clase A: ¿a 22,7 m o menos?'], ['Sí', 'Clase A: a 22,7 m o menos'], ['No', 'Clase A: a más de 22,7 m']]) : ''}
-        ${askB ? distSel(key, 'apb', a.b, [['', 'Clase B: ¿a qué distancia?'], ...Reglas.B_OPTS.map(o => [o, 'Clase B: ' + o.toLowerCase()])]) : ''}
-        ${askK ? distSel(key, 'apk', a.k, [['', 'Clase K: ¿a 9,15 m o menos de la cocina?'], ['Sí', 'Clase K: a 9,15 m o menos'], ['No', 'Clase K: a más de 9,15 m']]) : ''}
+      h += `<div class="apo"><div class="row"><input type="text" autocomplete="off" data-apc="${key}" value="${esc(a.code)}" placeholder="Código o nombre de la ubicación"><button type="button" class="btn sec" data-apdel="${key}">Quitar</button></div><div class="sug" data-sug="${key}"></div>
+        ${tramoSel(key, a, askK)}
         <div class="st">${apStatus(a, fila, need)}</div></div>`;
     });
     h += `<div class="top" style="margin-top:10px"><button type="button" class="btn sec" data-apadd="${i}">Agregar extintor de apoyo</button></div>
@@ -260,12 +275,23 @@ const apKey = el => el.split('|').map(Number);
 app.addEventListener('input', ev => {
   const t = ev.target; if (!t.dataset.apc || RO()) return;
   const [i, j] = apKey(t.dataset.apc), st = apState(i); st.apoyos[j].code = t.value; st.touched = true;
+  const box = app.querySelector(`[data-sug="${t.dataset.apc}"]`); if (!box) return;
+  const zn = (CAMP && CAMP.list && CAMP.list.zones) || {};
+  box.innerHTML = sugList(t.value, edZone(FX().edif[i])).map(e => `<button type="button" class="item sugb" data-sugpick="${t.dataset.apc}|${esc(e.code)}"><span class="t">${esc(e.code)}<small>${esc(e.area)}${zn[e.zone] ? ' · ' + esc(zn[e.zone]) : ''}</small></span></button>`).join('');
+});
+// elegir una sugerencia: en pointerdown, antes de que el campo pierda el foco
+app.addEventListener('pointerdown', ev => {
+  const b = ev.target.closest('[data-sugpick]'); if (!b || RO()) return;
+  ev.preventDefault();
+  const [i, j, code] = b.dataset.sugpick.split('|'), st = apState(+i);
+  st.apoyos[+j].code = code; st.touched = true; paintRecBoxes();
 });
 app.addEventListener('change', ev => {
-  const t = ev.target, d = t.dataset; if (RO()) return;
-  const k = d.apc || d.apa || d.apb || d.apk || d.apn; if (k == null) return;
+  const t = ev.target, d = t.dataset; if (RO() || !t.isConnected) return;
+  const k = d.apc || d.apa || d.apb || d.apk || d.apn || d.apt; if (k == null) return;
   const [i, j] = d.apn ? [+k.split('|')[0], k.split('|')[1]] : apKey(k), st = apState(i);
-  if (d.apc) st.apoyos[j].code = t.value.trim().toUpperCase();
+  if (d.apc) { const v = t.value.trim(), m = BYCODE.has(v.toUpperCase()) ? [] : sugList(v, edZone(FX().edif[i])); st.apoyos[j].code = m.length === 1 ? m[0].code : v.toUpperCase(); }
+  else if (d.apt) { if (t.value === '__old') return; Object.assign(st.apoyos[j], t.value ? Reglas.TRAMO_ABK[t.value] : { a: '', b: '', k: '' }); }
   else if (d.apa) st.apoyos[j].a = t.value; else if (d.apb) st.apoyos[j].b = t.value; else if (d.apk) st.apoyos[j].k = t.value;
   else st.ning[j] = t.checked;
   st.touched = true; paintRecBoxes();
@@ -275,7 +301,7 @@ app.addEventListener('click', ev => {
   if (b.dataset.apadd != null) {
     const i = +b.dataset.apadd, st = apState(i), ed = FX().edif[i];
     const r = recOf(i, st.touched ? apFromState(st, ed) : undefined), need = r.req.filter(k => r.ownOnly[k] === 'No');
-    st.apoyos.push({ code: '', a: need.includes('A') || (need.includes('C') && ed.distC !== 'La de clase B') ? 'Sí' : '', b: '', k: need.includes('K') ? 'Sí' : '' });
+    st.apoyos.push({ code: '', a: '', b: '', k: '' });   // sin distancia supuesta: la elige el inspector
     st.touched = true; paintRecBoxes();
     const ins = app.querySelectorAll(`[data-apc^="${i}|"]`); ins[ins.length - 1]?.focus();
   } else if (b.dataset.apdel) { const [i, j] = apKey(b.dataset.apdel), st = apState(i); st.apoyos.splice(j, 1); st.touched = true; paintRecBoxes(); }
@@ -713,7 +739,7 @@ function calcular(items, aitems) {
     if (x && t && t !== NOEXT && !Reglas.capCanon(fx, x.cap)) sinCap++;
     return [pad(e.zone), e.code, e.area, u.req || '', t, d.tipoOk || '', d.capReq || '', x ? x.cap || '' : '', d.capOk || '', x ? x.fecha : '', d.res || '', d.arg || ''];
   });
-  const dist = a => [a.a && 'A: ' + (a.a === 'Sí' ? '22,7 m o menos' : a.a === 'No' ? 'más de 22,7 m' : a.a), a.b && 'B: ' + a.b.toLowerCase(), a.k && 'K: ' + (a.k === 'Sí' ? '9,15 m o menos' : a.k === 'No' ? 'más de 9,15 m' : a.k)].filter(Boolean).join(', ');
+  const dist = a => Reglas.tramoDe(a) ? Reglas.tramoTxt(Reglas.tramoDe(a)).replace(/^./, c => c.toLowerCase()) : [a.a && 'A: ' + (a.a === 'Sí' ? '22,7 m o menos' : a.a === 'No' ? 'más de 22,7 m' : a.a), a.b && 'B: ' + a.b.toLowerCase(), a.k && 'K: ' + (a.k === 'Sí' ? '9,15 m o menos' : a.k === 'No' ? 'más de 9,15 m' : a.k)].filter(Boolean).join(', ');
   const det = res.map(({ ed, r }) => { const d = Reglas.detRec(fx, ed, r);
     return [ed.code.slice(0, 2), ed.code, ed.nombre, ed.clases, ...Reglas.CLS.map(k => d.quien[k]), d.capMin,
       r.propios.join(', ') || 'No tiene', r.apoyos.filter((a, i, l) => l.findIndex(b => b.code === a.code) === i).map(a => a.code + (dist(a) ? ' (' + dist(a) + ')' : '')).join('; '), r.res, d.arg]; });

@@ -1,3 +1,4 @@
+// Publicación 2026-12-30: apoyos con búsqueda por nombre y una sola distancia.
 // Guarda la app en el teléfono para que abra sin internet. No guarda ni envía datos de inspección.
 const CACHE = 'extintores-v9';
 const FILES = ['./', './index.html', './jszip.min.js', './xlsxfill.js', './reglas.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];

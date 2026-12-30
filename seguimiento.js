@@ -14,12 +14,15 @@
   function crear(fx, opt = {}) {
     const dist = opt.dist || {}, fijos = new Set(opt.fijos || []), rech = new Set(opt.rech || []), hoy = opt.hoy || '';
     const aps = opt.aps || (() => null);
+    const aislU = c => !!(fx.ubic[c] && fx.ubic[c].aislada);
     const resp = [], base = fx.edif.map((ed, i) => {
       const ap = aps(ed.nombre);
       const own = fx.pares.filter(p => p.e === ed.nombre && p.rel === 'Propio');
-      const sup = ap ? ap.apoyos.filter(a => a.code).map(a => ({ e: ed.nombre, code: a.code, rel: 'Apoyo', para: R.paraDeApoyo(ed, a), a: a.a || '', b: a.b || '', k: a.k || '' }))
-        : fx.pares.filter(p => p.e === ed.nombre && p.rel !== 'Propio');
-      resp[i] = ap ? ap.resp || {} : ed.resp || {};
+      // una ubicación aislada no da ni recibe apoyos
+      const aisl = !!ed.aislada || own.length > 0 && own.every(p => aislU(p.code));
+      const sup = aisl ? [] : (ap ? ap.apoyos.filter(a => a.code).map(a => ({ e: ed.nombre, code: a.code, rel: 'Apoyo', para: R.paraDeApoyo(ed, a), a: a.a || '', b: a.b || '', k: a.k || '' }))
+        : fx.pares.filter(p => p.e === ed.nombre && p.rel !== 'Propio')).filter(p => !aislU(p.code));
+      resp[i] = !ap ? ed.resp || {} : ap.ning ? Object.fromEntries(CLS.map(k => [k, !!ap.ning[k] || sup.some(p => has(p.para, k))])) : ap.resp || {};
       return [...own, ...sup].map(p => {
         const q = { ...p };
         for (const k of ['A', 'B', 'K']) { const d = dist[ed.nombre + '|' + p.code + '|' + k]; if (d) { q[k.toLowerCase()] = d; if (!has(q.para, k) && has(ed.clases, k)) q.para += ', ' + k; if (k === 'A' && has(ed.clases, 'C') && ed.distC !== 'La de clase B' && !has(q.para, 'C')) q.para += ', C'; } }

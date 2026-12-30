@@ -632,6 +632,120 @@
     if (!ext.length) throw new Error('No se encontraron extintores en la hoja REGISTRO.');
     return { ext, zones, rec };
   }
-  const api = { fillWorkbook, readList };
+
+  // Excel de Selección y Recorrido (la base): escribe lo que se confirmó en campo, sin tocar fórmulas ni otras hojas.
+  //  insp: [{code, tipo, cap, fecha, noext}] → hoja Inspección (E tipo, F capacidad, H fecha, M «Sí» si no hay extintor)
+  //  app: filas [A..I] → hoja «Datos de la app» desde la fila 6 (se borra lo anterior en A:I; si no existe la hoja, se crea)
+  async function fillBase(data, insp, app, lib, sheetName = 'Datos de la app') {
+    const { JSZip, DOMParser, XMLSerializer } = lib;
+    const zip = await JSZip.loadAsync(data);
+    const parse = async p => new DOMParser().parseFromString(await zip.file(p).async('string'), 'application/xml');
+    const ser = d => new XMLSerializer().serializeToString(d);
+    const wbDoc = await parse('xl/workbook.xml'), rels = await parse('xl/_rels/workbook.xml.rels');
+    const pathOf = name => {
+      const s = Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet')).find(x => x.getAttribute('name').trim().toLowerCase() === name.toLowerCase());
+      if (!s) return null;
+      const id = s.getAttributeNS(NS_R, 'id') || s.getAttribute('r:id');
+      const t = Array.from(rels.getElementsByTagNameNS('*', 'Relationship')).find(r => r.getAttribute('Id') === id).getAttribute('Target');
+      return t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '');
+    };
+    let shared = [];
+    if (zip.file('xl/sharedStrings.xml')) {
+      const ss = await parse('xl/sharedStrings.xml');
+      shared = Array.from(ss.getElementsByTagNameNS('*', 'si')).map(si => Array.from(si.getElementsByTagNameNS('*', 't')).map(t => t.textContent).join(''));
+    }
+    const sheetOf = async path => {
+      const doc = await parse(path), ns = doc.documentElement.namespaceURI, sd = doc.getElementsByTagNameNS(ns, 'sheetData')[0];
+      const rows = new Map(); for (const r of Array.from(sd.getElementsByTagNameNS(ns, 'row'))) rows.set(+r.getAttribute('r'), r);
+      const rowOf = n => { if (rows.has(n)) return rows.get(n);
+        const r = doc.createElementNS(ns, 'row'); r.setAttribute('r', String(n));
+        const after = [...rows.keys()].filter(k => k > n).sort((a, b) => a - b)[0];
+        sd.insertBefore(r, after ? rows.get(after) : null); rows.set(n, r); return r; };
+      const cellOf = (row, col, create) => { const ref = col + row.getAttribute('r'); let after = null;
+        for (const c of Array.from(row.getElementsByTagNameNS(ns, 'c'))) { const r = c.getAttribute('r'); if (r === ref) return c; if (colNum(refCol(r)) > colNum(col) && !after) after = c; }
+        if (!create) return null; const c = doc.createElementNS(ns, 'c'); c.setAttribute('r', ref); row.insertBefore(c, after); return c; };
+      const readVal = c => { if (!c) return ''; const v = c.getElementsByTagNameNS(ns, 'v')[0];
+        if (c.getAttribute('t') === 's' && v) return shared[+v.textContent] || ''; if (c.getAttribute('t') === 'inlineStr') return c.textContent; return v ? v.textContent : ''; };
+      const hasF = c => !!(c && c.getElementsByTagNameNS(ns, 'f')[0]);
+      // escribe un valor (texto, número o vacío) conservando el estilo de la celda
+      const put = (row, col, val) => { const c = cellOf(row, col, true);
+        while (c.firstChild) c.removeChild(c.firstChild); c.removeAttribute('t');
+        if (val == null || val === '') return;
+        if (typeof val === 'number') { const v = doc.createElementNS(ns, 'v'); v.textContent = String(val); c.appendChild(v); return; }
+        c.setAttribute('t', 'inlineStr'); const is = doc.createElementNS(ns, 'is'), t = doc.createElementNS(ns, 't');
+        t.setAttribute('xml:space', 'preserve'); t.textContent = String(val); is.appendChild(t); c.appendChild(is); };
+      return { doc, rows, rowOf, cellOf, readVal, hasF, put };
+    };
+    const res = { insp: 0, inspSkip: 0, app: app.length, created: false };
+    // Inspección
+    const pI = pathOf('Inspección');
+    if (pI && insp.length) {
+      const S = await sheetOf(pI), byCode = new Map();
+      for (const [n, r] of S.rows) if (n >= 6) { const c = String(S.readVal(S.cellOf(r, 'A', false))).trim(); if (c) byCode.set(c, r); }
+      for (const x of insp) {
+        const row = byCode.get(x.code); if (!row) { res.inspSkip++; continue; }
+        const w = (col, v) => { if (!S.hasF(S.cellOf(row, col, false))) S.put(row, col, v); };
+        if (x.noext) { w('E', ''); w('F', ''); w('M', 'Sí'); } else { w('E', x.tipo || ''); w('F', x.cap || ''); w('M', ''); }
+        if (x.fecha) w('H', serial(x.fecha));
+        res.insp++;
+      }
+      zip.file(pI, ser(S.doc));
+    }
+    // Datos de la app
+    let pA = pathOf(sheetName);
+    if (!pA) {
+      res.created = true;
+      const head = ['Edificación', 'Código del apoyo', 'Distancia', '¿Clase A a 22,7 m o menos?', 'Distancia para clase B', '¿Clase K a 9,15 m o menos?', 'Clases sin otro extintor', 'Fecha', 'Fuente'];
+      const xml = sheetXml({ title: 'DATOS DE LA APP: APOYOS Y DISTANCIAS CONFIRMADOS EN CAMPO', note: 'Lo escribe la app al descargar. Para cada edificación que aparece aquí, estos apoyos reemplazan los de Cobertura y Por completar.', header: head, rows: [], widths: [34, 14, 30, 14, 20, 14, 14, 12, 20] });
+      // fila 5 para los encabezados, como en las demás hojas
+      let n = 1; while (zip.file(`xl/worksheets/sheet${n}.xml`)) n++;
+      pA = `xl/worksheets/sheet${n}.xml`;
+      zip.file(pA, xml.replace(/<sheetData>.*<\/sheetData>/, '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>DATOS DE LA APP: APOYOS Y DISTANCIAS CONFIRMADOS EN CAMPO</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Lo escribe la app al descargar. Para cada edificación que aparece aquí, estos apoyos reemplazan los de Cobertura y Por completar.</t></is></c></row><row r="5">' +
+        head.map((h, i) => `<c r="${colName(i + 1)}5" t="inlineStr"><is><t>${xesc(h)}</t></is></c>`).join('') + '</row></sheetData>').replace(/<autoFilter[^>]*\/>/, '').replace(/ySplit="\d+" topLeftCell="A\d+"/, 'ySplit="5" topLeftCell="A6"').replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="A1:I5"/>'));
+      const rl = Array.from(rels.getElementsByTagNameNS('*', 'Relationship'));
+      let k = rl.length + 1; while (rl.some(r => r.getAttribute('Id') === 'rId' + k)) k++;
+      const rel = rels.createElementNS(rels.documentElement.namespaceURI, 'Relationship');
+      rel.setAttribute('Id', 'rId' + k); rel.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet'); rel.setAttribute('Target', `worksheets/sheet${n}.xml`);
+      rels.documentElement.appendChild(rel);
+      const shs = wbDoc.getElementsByTagNameNS('*', 'sheets')[0];
+      const el = wbDoc.createElementNS(wbDoc.documentElement.namespaceURI, 'sheet');
+      el.setAttribute('name', sheetName); el.setAttribute('sheetId', String(Math.max(0, ...Array.from(shs.getElementsByTagNameNS('*', 'sheet')).map(x => +x.getAttribute('sheetId') || 0)) + 1)); el.setAttributeNS(NS_R, 'r:id', 'rId' + k);
+      shs.appendChild(el);
+      const ct = await parse('[Content_Types].xml');
+      const o = ct.createElementNS(ct.documentElement.namespaceURI, 'Override');
+      o.setAttribute('PartName', '/' + pA); o.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml');
+      ct.documentElement.appendChild(o); zip.file('[Content_Types].xml', ser(ct));
+    }
+    {
+      const S = await sheetOf(pA), COLS = 'ABCDEFGHI'.split('');
+      for (const [n, r] of S.rows) if (n >= 6) for (const col of COLS) { const c = S.cellOf(r, col, false); if (c && !S.hasF(c)) S.put(r, col, ''); }
+      app.forEach((vals, i) => { const row = S.rowOf(6 + i);
+        vals.forEach((v, j) => { const col = COLS[j]; if (S.hasF(S.cellOf(row, col, false))) return;
+          S.put(row, col, j === 7 && /^\d{4}-\d\d-\d\d$/.test(v) ? serial(v) : v); }); });
+      // fecha con formato de fecha si la hoja la creó la app
+      zip.file(pA, ser(S.doc));
+    }
+    // que Excel recalcule todo al abrir
+    let calc = wbDoc.getElementsByTagNameNS('*', 'calcPr')[0];
+    if (!calc) {
+      calc = wbDoc.createElementNS(wbDoc.documentElement.namespaceURI, 'calcPr');
+      const anchor = ['oleSize', 'customWorkbookViews', 'pivotCaches', 'smartTagPr', 'smartTagTypes', 'webPublishing', 'fileRecoveryPr', 'webPublishObjects', 'extLst'].map(n => wbDoc.getElementsByTagNameNS('*', n)[0]).find(Boolean) || null;
+      wbDoc.documentElement.insertBefore(calc, anchor);
+    }
+    calc.setAttribute('fullCalcOnLoad', '1');
+    zip.file('xl/workbook.xml', ser(wbDoc));
+    if (zip.file('xl/calcChain.xml')) {
+      zip.remove('xl/calcChain.xml');
+      const ct = await parse('[Content_Types].xml');
+      for (const o of Array.from(ct.getElementsByTagNameNS('*', 'Override'))) if (o.getAttribute('PartName') === '/xl/calcChain.xml') o.parentNode.removeChild(o);
+      zip.file('[Content_Types].xml', ser(ct));
+      for (const r of Array.from(rels.getElementsByTagNameNS('*', 'Relationship'))) if (/calcChain/.test(r.getAttribute('Type'))) r.parentNode.removeChild(r);
+    }
+    zip.file('xl/_rels/workbook.xml.rels', ser(rels));
+    res.zip = zip;
+    return res;
+  }
+
+  const api = { fillWorkbook, readList, fillBase };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.XlsxFill = api;
 })(this);

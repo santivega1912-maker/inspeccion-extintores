@@ -724,12 +724,28 @@ function calcular(items, aitems) {
   const res = fx.edif.map(ed => ({ ed, r: Reglas.recorrido(fx, ed, insF, aps.get(ed.nombre) || null) }));
   const fOf = codes => codes.map(c => fecha.get(c)).filter(Boolean).sort().pop() || null;
   const mp = mapRec(fx, CAMP.list), recorrido = [];
-  for (const { ed, r } of res) if (mp[ed.nombre])
-    recorrido.push({ key: mp[ed.nombre], fecha: fOf([...r.propios, ...r.apoyos.map(a => a.code)]), ok: r.res === 'OK', txt: r.res === 'OK' ? '' : r.res === 'Hallazgo' ? r.txt : 'Pendiente: ' + r.falta, foto: null });
+  // Varias edificaciones pueden compartir una fila de REGISTRO (p. ej. una oficina que se evalúa aparte):
+  // la fila junta sus resultados y nombra cada una.
+  const porFila = new Map();
+  for (const x of res) { const k = mp[x.ed.nombre] || '·' + x.ed.nombre; if (!porFila.has(k)) porFila.set(k, []); porFila.get(k).push(x); }
+  const resFila = l => l.some(x => x.r.res === 'Hallazgo') ? 'Hallazgo' : l.some(x => x.r.res === 'Pendiente') ? 'Pendiente' : 'OK';
+  const txtUno = r => r.res === 'Hallazgo' ? r.txt : 'Pendiente: ' + r.falta;
+  for (const [key, l] of porFila) {
+    if (key.startsWith('·')) continue;
+    const res1 = resFila(l), fecha = fOf(l.flatMap(({ r }) => [...r.propios, ...r.apoyos.map(a => a.code)]));
+    let txt = '';
+    if (l.length === 1) txt = res1 === 'OK' ? '' : txtUno(l[0].r);
+    else if (res1 !== 'OK') {
+      const mal = l.filter(x => x.r.res !== 'OK'), bien = l.filter(x => x.r.res === 'OK');
+      txt = (res1 === 'Pendiente' ? 'Pendiente: ' : '') + mal.map(({ ed, r }) => `${ed.nombre}: ${res1 === 'Pendiente' ? r.falta : r.res === 'Hallazgo' ? r.txt : 'pendiente, ' + r.falta}`).join(' | ') +
+        (bien.length ? ' | OK: ' + bien.map(x => x.ed.nombre).join(', ') : '');
+    }
+    recorrido.push({ key, fecha, ok: res1 === 'OK', txt, foto: null });
+  }
   for (const zr of (CAMP.list.rec || []).filter(x => x.bn === '' || x.bn == null)) {
-    const zs = res.filter(x => edZone(x.ed) === zr.zone); if (!zs.length) continue;
-    const h = zs.filter(x => x.r.res === 'Hallazgo').length, p = zs.filter(x => x.r.res === 'Pendiente').length;
-    recorrido.push({ key: zr.key, fecha: fOf(zs.flatMap(x => x.r.propios)), ok: !h && !p, foto: null,
+    const zs = [...porFila.values()].filter(l => edZone(l[0].ed) === zr.zone); if (!zs.length) continue;
+    const h = zs.filter(l => resFila(l) === 'Hallazgo').length, p = zs.filter(l => resFila(l) === 'Pendiente').length;
+    recorrido.push({ key: zr.key, fecha: fOf(zs.flatMap(l => l.flatMap(x => x.r.propios))), ok: !h && !p, foto: null,
       txt: h || p ? `${h} edificaciones con hallazgo y ${p} pendientes de ${zs.length}. Ver la hoja Detalle Recorrido.` : '' });
   }
   let sinCap = 0;

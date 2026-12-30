@@ -111,7 +111,7 @@
         if (m) resp[k] = str(PC.get('I' + m[1])) !== '';
         else if (/IF\(TRUE,"Sin cubrir"/.test(f)) resp[k] = true;
       });
-      edif.push({ nombre, code: str(E.get('B' + r)), zona: str(E.get('C' + r)), clases: str(E.get('F' + r)), minA: +E.get('G' + r) || 0, minB9: +E.get('H' + r) || 0, minB15: +E.get('I' + r) || 0,
+      edif.push({ nombre, code: str(E.get('B' + r)), zona: str(E.get('C' + r)), clases: str(E.get('F' + r)), minA: +E.get('G' + r) || 0, minB9: +E.get('H' + r) || 0, minB15: +E.get('I' + r) || 0, cant: +E.get('J' + r) || 0,
         aislada: /aislad/i.test(str(E.get('R5'))) && /^s[ií]/i.test(str(E.get('R' + r))), dato: str(E.get('N' + r)), distC: str(E.get('P' + r)), resp, minK: /K/i.test(str(E.get('Q5'))) ? +String(E.get('Q' + r)).replace(',', '.') || 0 : 0 });
     }
     // Pares edificación y ubicación (propios y apoyos)
